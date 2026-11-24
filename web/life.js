@@ -5,7 +5,6 @@
 'use strict';
 (() => {
   const DAY_FIELDS = ['keys', 'pets', 'petSec', 'napSec', 'pushes', 'breaks', 'focus', 'blinks'];
-  const KEEP_DAYS = 35;
   // Bond points needed for each level, and what the level is called.
   const LEVELS = [[0, '刚认识'], [15, '混熟了'], [50, '亲近'], [120, '黏你'], [300, '家人']];
   // Spring Festival (lunar new year) dates; the scarf comes out a few days either side.
@@ -26,8 +25,6 @@
     const k = dayKey();
     if (!mem.days[k]) {
       mem.days[k] = Object.fromEntries(DAY_FIELDS.map(f => [f, 0]));
-      const old = Object.keys(mem.days).sort();
-      while (old.length > KEEP_DAYS) delete mem.days[old.shift()];
     }
     return mem.days[k];
   }
@@ -61,9 +58,31 @@
     },
     // Off for a second cat, so only one cat writes the memory.
     setPersist(on) { persist = on; },
-    add(field, n = 1) {
-      today()[field] += n;
+    // Idempotent snapshot merge; never add two overlapping daily totals.
+    mergeArchive(saved) {
+      if (!loaded || !saved || typeof saved !== 'object') return false;
+      if (/^\d{4}-\d\d-\d\d$/.test(saved.firstMet) && saved.firstMet < mem.firstMet)
+        mem.firstMet = saved.firstMet;
+      mem.bond = Math.max(num(mem.bond), num(saved.bond));
+      for (const [k, d] of Object.entries(saved.days || {})) {
+        if (!/^\d{4}-\d\d-\d\d$/.test(k) || !d || typeof d !== 'object') continue;
+        const into = mem.days[k] || (mem.days[k] = Object.fromEntries(DAY_FIELDS.map(f => [f, 0])));
+        for (const f of DAY_FIELDS) into[f] = Math.max(num(into[f]), num(d[f]));
+      }
       dirty = true;
+      K.life.tick(true);
+      return true;
+    },
+    add(field, n = 1) {
+      const day = today();
+      const beforeFish = field === 'keys' ? Math.floor(day.keys / 300) : 0;
+      day[field] += n;
+      dirty = true;
+      // Save a reward milestone immediately, rather than waiting a minute.
+      if (field === 'keys' && Math.floor(day.keys / 300) > beforeFish) K.life.tick(true);
+      if (loaded && persist && ['pets','pushes','breaks','focus','blinks'].includes(field) && Number.isInteger(n) && n > 0) {
+        post({catStatEvent: {name: field, timeMS: Date.now(), count: n}});
+      }
     },
     addBond(points) { mem.bond += points; dirty = true; },
     today,

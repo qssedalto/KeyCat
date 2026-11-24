@@ -19,3 +19,22 @@ win/out/
 
 # Local project notes (docs/project/), not part of the repo
 docs/project/
+
+# Local artifacts and sensitive data
+/KeyCat.app/
+/KeyCat-macOS.zip
+*.app/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.keychain-db
+*.pem
+*.p12
+*.pfx
+.env
+.env.*
+._*
+__MACOSX/
+SourceBackups/

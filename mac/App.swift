@@ -1,9 +1,13 @@
 import Cocoa
+import SwiftUI
+import Combine
 import WebKit
+import IOKit.hid
+import Darwin
 
 /// Window size at scale 1, in points: the crop of the web scene's frame set in web/core.js
 /// (`CROP`). At scale 1 the cat is drawn at the size it has on the reference web page.
-let designSize = CGSize(width: 360, height: 368)
+let designSize = CGSize(width: 408, height: 368)
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -18,7 +22,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var eventTap: CFMachPort?
     var keyboardAllowed = true
     var pendingDelta = CGPoint.zero
+    var pointerDevice = "mouse"
+    var pointerMouseAt: TimeInterval = -100
+    var pointerPadAt: TimeInterval = -100
+    var pointerMouseWheelAt: TimeInterval = -100
+    var pointerPadWheelAt: TimeInterval = -100
+    var pointerManagers: [IOHIDManager] = []
+    var pointerGestureMonitors: [Any] = []
     var heldModifiers = Set<Int>()
+    var shortcutModifierTokens: [Int: UUID] = [:]
+    var specialHID: IOHIDManager?
+    var mouseHIDProbe: IOHIDManager?
+    var mousePopupTimes: [String: TimeInterval] = [:]
+    var specialTimes: [String: TimeInterval] = [:]
+    var functionSymbolCache: [String: String] = [:]
     /// Keys the page thinks are down, with when they went down (see releaseLostKeys).
     var heldKeys: [Int: Date] = [:]
     var heldCheck: Timer?
@@ -31,6 +48,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let defaults = UserDefaults.standard
     lazy var settings = SettingsWindow(app: self)
     lazy var stats = StatsWindow(app: self)
+    lazy var archiveController = KeyCatArchiveController(app: self)
+    lazy var inputStatistics = KeyCatStatisticsStore(
+        url: supportFile("KeyCatStatistics.sqlite")
+    )
+    lazy var inputCollector = KeyCatInputCollector(
+        store: inputStatistics
+    )
+    lazy var clipboardHUD = CatClipboardHUD(app: self)
     lazy var updater = Updater(app: self)
 
     var scale: CGFloat {
@@ -152,7 +177,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
+        if statusReports { _ = inputStatistics }
         installMouseMonitors()
+        archiveController.start()
+        // Backfill every surviving day, including yesterday, on first launch.
+        if let raw = defaults.data(forKey: "memory"),
+           let saved = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {
+            inputStatistics.saveDailyRewards(memory: saved)
+        }
+        clipboardHUD.start()
         startKeyboardTap()
         let check = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseLostKeys() }
@@ -168,6 +201,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        if statusReports {
+            inputStatistics.finish()
+        }
         updater.install()
     }
 
@@ -258,6 +294,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Frame loop: forward the pointer to the page.
 
     func tick() {
+        clipboardHUD.tick()
         let screen = NSEvent.mouseLocation
         let delta = pendingDelta
         pendingDelta = .zero
@@ -293,8 +330,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cat.hit = value
             cat.updateMouseTarget()
             refreshCursor(cat)
+        } else if cat.isMain, let event = body["catStatEvent"] as? [String: Any] {
+            if statusReports, !privacy, let name = event["name"] as? String,
+               ["pets","pushes","breaks","focus","blinks"].contains(name),
+               let timestamp = event["timeMS"] as? NSNumber, let count = event["count"] as? NSNumber {
+                let now = Int64(Date().timeIntervalSince1970 * 1000)
+                let ms = timestamp.int64Value
+                if ms >= now - 60000 && ms <= now + 1000 && count.int64Value > 0 && count.int64Value <= 1000 {
+                    inputStatistics.record("cat_event", name, "cat", timeMS: ms, count: count.int64Value)
+                }
+            }
         } else if cat.isMain, let memory = body["memory"] as? [String: Any] {
             if let data = try? JSONSerialization.data(withJSONObject: memory) { defaults.set(data, forKey: "memory") }
+            inputStatistics.saveDailyRewards(memory: memory)
             stats.memoryChanged()
         } else if let file = body["saveFile"] as? [String: Any], let name = file["name"] as? String,
                   let base64 = file["base64"] as? String {
@@ -336,6 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     // MARK: Input
 
     func installMouseMonitors() {
+        startPointerTracking()
+        startMouseHIDProbe()
         let moves: NSEvent.EventTypeMask = [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
         NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] event in
             MainActor.assumeIsolated { self?.addDelta(event) }
@@ -344,25 +394,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             MainActor.assumeIsolated { self?.addDelta(event) }
             return event
         }
+
         NSEvent.addGlobalMonitorForEvents(matching: [.scrollWheel]) { [weak self] event in
-            MainActor.assumeIsolated { self?.pendingDelta.y += -event.scrollingDeltaY * 0.4 }
+            MainActor.assumeIsolated {
+                self?.routePointerScroll(event)
+            }
         }
         let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
         NSEvent.addGlobalMonitorForEvents(matching: buttons) { [weak self] event in
             MainActor.assumeIsolated {
                 let down = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
+                self?.selectPointer(self?.pointerSource(event) ?? "mouse")
                 self?.js("cat.mouseButton(\(down))")
+                if down {
+                    if self?.pointerDevice == "trackpad" {
+                        self?.showMouseInput(
+                            event.buttonNumber == 1 ? "PadRight" : "PadTap",
+                            event.buttonNumber == 1 ? "辅助点按" : "点按"
+                        )
+                    } else {
+                        self?.handleMouseButton(event.buttonNumber)
+                    }
+                }
             }
         }
     }
 
     func addDelta(_ event: NSEvent) {
+        selectPointer(pointerSource(event))
         pendingDelta.x += event.deltaX
         pendingDelta.y += event.deltaY
     }
 
     /// Only which key went down or up reaches the page; nothing typed is stored or logged.
     func handleKey(_ keyCode: Int, down: Bool) {
+        if let code = KeyMap.code(keyCode),
+           code == "CapsLock" ||
+           (code.hasPrefix("F") && Int(code.dropFirst()) != nil) {
+            if down { pulseSpecial(code) }
+            return
+        }
         keyEvents += 1
         // Caps lock sends no key-up; the page lets it spring back by itself.
         if keyCode != 57 { heldKeys[keyCode] = down ? Date() : nil }
@@ -443,7 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func createTap() -> Bool {
         guard eventTap == nil else { return true }
-        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue)
+        let mask = (1 << CGEventType.keyDown.rawValue) | (1 << CGEventType.keyUp.rawValue) | (1 << CGEventType.flagsChanged.rawValue) | (1 << NSEvent.EventType.systemDefined.rawValue)
         let refcon = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
                                           eventsOfInterest: CGEventMask(mask), callback: keyTapCallback, userInfo: refcon)
@@ -452,6 +523,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
         CGEvent.tapEnable(tap: tap, enable: true)
         eventTap = tap
+        startSpecialHID()
         return true
     }
 
@@ -480,19 +552,1817 @@ private let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
     guard let refcon else { return Unmanaged.passUnretained(event) }
     let app = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
     MainActor.assumeIsolated {
+        if type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue) {
+            if let native = NSEvent(cgEvent: event) {
+                app.handleSystemKey(native)
+            }
+            return
+        }
         let keyCode = Int(event.getIntegerValueField(.keyboardEventKeycode))
         switch type {
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap = app.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown:
-            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { app.handleKey(keyCode, down: true) }
+            app.statisticsKeyDown(keyCode, event: event)
+            if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { app.handleCGKeyDown(keyCode, flags: event.flags)
+            app.handleLogiShortcut(
+                keyCode,
+                flags: event.flags,
+                pid: Int32(truncatingIfNeeded:
+                    event.getIntegerValueField(.eventSourceUnixProcessID))
+            ) }
         case .keyUp:
             app.handleKey(keyCode, down: false)
         case .flagsChanged:
+            let previouslyHeld =
+                app.heldModifiers.contains(keyCode)
+
             app.handleFlags(keyCode, event.flags)
+
+            if !previouslyHeld &&
+               app.heldModifiers.contains(keyCode) {
+                app.statisticsModifier(keyCode)
+            }
         default:
             break
         }
     }
     return Unmanaged.passUnretained(event)
+}
+
+
+// Apple HID special-key support.
+
+private let specialUsages: [UInt32: String] = [
+    // Keyboard / Keypad
+    0x00070039: "CapsLock",
+    0x00070090: "CapsLock",
+    0x00070091: "CapsLock",
+    0x0007003A: "F1",
+    0x0007003B: "F2",
+    0x0007003C: "F3",
+    0x0007003D: "F4",
+    0x0007003E: "F5",
+    0x0007003F: "F6",
+    0x00070040: "F7",
+    0x00070041: "F8",
+    0x00070042: "F9",
+    0x00070043: "F10",
+    0x00070044: "F11",
+    0x00070045: "F12",
+
+    // Consumer controls
+    0x000C019E: "ScreenLock",
+    0x000C0070: "F1",
+    0x000C006F: "F2",
+    0x000C029F: "F3",
+    0x000C0221: "F4",
+    0x000C00CF: "F5",
+    0x000C00B6: "F7",
+    0x000C00B4: "F7",
+    0x000C00CD: "F8",
+    0x000C00B5: "F9",
+    0x000C00B3: "F9",
+    0x000C00E2: "F10",
+    0x000C00EA: "F11",
+    0x000C00E9: "F12",
+
+    // Generic Desktop
+    0x0001009B: "F6",
+
+    // Apple Vendor Keyboard
+    0xFF010010: "F3",
+    0xFF010001: "F4",
+    0xFF010004: "F4",
+    0xFF010020: "F2",
+    0xFF010021: "F1",
+    0xFF010030: "CapsLock",
+
+    // Apple Vendor Top Case
+    0xFF000004: "F2",
+    0xFF000005: "F1"
+]
+
+private let specialHIDCallback: IOHIDValueCallback = {
+    context, result, _, value in
+
+    guard result == kIOReturnSuccess,
+          let context = context else { return }
+
+    let element = IOHIDValueGetElement(value)
+    let page = IOHIDElementGetUsagePage(element)
+    let usage = IOHIDElementGetUsage(element)
+
+    if page == 0x0C || page >= 0xFF00 ||
+       (page == 0x07 && (usage == 0x39 ||
+       (0x3A...0x45).contains(usage))) {
+        specialDiagnostic(
+            String(format: "HID page=0x%04X usage=0x%04X", page, usage)
+            + " active=\(IOHIDValueGetIntegerValue(value) != 0)"
+        )
+    }
+
+    guard let code = specialUsages[(page << 16) | usage],
+          IOHIDValueGetIntegerValue(value) != 0 else { return }
+
+    let app = Unmanaged<AppDelegate>
+        .fromOpaque(context).takeUnretainedValue()
+
+    MainActor.assumeIsolated {
+        app.pulseSpecial(code)
+    }
+}
+
+extension AppDelegate {
+    func startSpecialHID() {
+        guard specialHID == nil else { return }
+        specialDiagnostic("HID initialization started")
+
+        let manager = IOHIDManagerCreate(
+            kCFAllocatorDefault, IOOptionBits(0)
+        )
+
+        let devices: [[String: Int]] = [
+            ["VendorID": 0x004C, "ProductID": 0x029C],
+            ["DeviceUsagePage": 1, "DeviceUsage": 6],
+            ["DeviceUsagePage": 1, "DeviceUsage": 0x80],
+            ["DeviceUsagePage": 12, "DeviceUsage": 1],
+            ["DeviceUsagePage": 0xFF00],
+            ["DeviceUsagePage": 0xFF01]
+        ]
+
+        IOHIDManagerSetDeviceMatchingMultiple(
+            manager, devices as CFArray
+        )
+
+        let elements: [[String: Int]] = specialUsages.keys.map {
+            ["UsagePage": Int($0 >> 16),
+             "Usage": Int($0 & 0xFFFF)]
+        }
+
+        if ProcessInfo.processInfo.environment["KEYCAT_SPECIAL_DEBUG"] != "1" {
+            IOHIDManagerSetInputValueMatchingMultiple(
+                manager, elements as CFArray
+            )
+        }
+
+        IOHIDManagerRegisterInputValueCallback(
+            manager, specialHIDCallback,
+            Unmanaged.passUnretained(self).toOpaque()
+        )
+
+        IOHIDManagerScheduleWithRunLoop(
+            manager, CFRunLoopGetMain(),
+            CFRunLoopMode.commonModes.rawValue
+        )
+
+        let result = IOHIDManagerOpen(manager, IOOptionBits(0))
+        specialDiagnostic("IOHIDManagerOpen result: \(result)")
+
+        guard result == kIOReturnSuccess else {
+            IOHIDManagerUnscheduleFromRunLoop(
+                manager, CFRunLoopGetMain(),
+                CFRunLoopMode.commonModes.rawValue
+            )
+            NSLog("KeyCat special HID failed: %d", result)
+            return
+        }
+
+        specialHID = manager
+        NSLog("KeyCat special HID enabled")
+        specialDiagnostic("HID enabled")
+
+        if ProcessInfo.processInfo.environment["KEYCAT_SPECIAL_DEBUG"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+                [weak self] in
+                specialDiagnostic("Testing F8 animation and SF Symbol")
+                self?.pulseSpecial("F8")
+            }
+        }
+    }
+
+    func pulseSpecial(_ code: String, fnOverride: Bool? = nil) {
+        specialDiagnostic("Animation dispatch: \(code)")
+        let now = ProcessInfo.processInfo.systemUptime
+
+        // Avoid duplicate HID and system events.
+        if let last = specialTimes[code], now - last < 0.10 {
+            return
+        }
+
+        specialTimes[code] = now
+        statisticsSpecial(code)
+        keyEvents += 1
+
+        js("cat.key('\(code)',true,\(functionKeyPresentation(code, fnOverride: fnOverride)))")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            [weak self] in
+            guard let self,
+                  self.specialTimes[code] == now else { return }
+
+            self.js("cat.key('\(code)',false)")
+        }
+    }
+
+    func handleSystemKey(_ event: NSEvent) {
+        guard event.type == .systemDefined,
+              event.subtype.rawValue == 8 else { return }
+
+        let data = event.data1
+        let key = (data >> 16) & 0xFFFF
+        let state = (data >> 8) & 0xFF
+
+        guard state == 0x0A, (data & 1) == 0 else { return }
+
+        let mapping: [Int: String] = [
+            3: "F1",
+            2: "F2",
+            4: "CapsLock",
+            18: "F7",
+            20: "F7",
+            16: "F8",
+            17: "F9",
+            19: "F9",
+            7: "F10",
+            1: "F11",
+            0: "F12"
+        ]
+
+        if let code = mapping[key] {
+            pulseSpecial(code)
+        }
+    }
+}
+
+
+// Native Apple SF Symbols for the Magic Keyboard.
+extension AppDelegate {
+    func functionKeyPresentation(_ code: String, fnOverride: Bool? = nil) -> String {
+        let fnDown = fnOverride ?? (
+            heldModifiers.contains(63) ||
+            CGEventSource.keyState(.combinedSessionState, key: 63)
+        )
+
+        guard !fnDown || code == "ScreenLock" else { return "null" }
+
+        let symbols: [String: (String, String)] = [
+            "ScreenLock": ("lock", "锁定"),
+            "MouseForward": ("arrow.right", "前进"),
+            "MouseBack": ("arrow.left", "后退"),
+            "MouseThumb": ("hand.point.up.left", "拇指"),
+            "MouseTop": ("button.programmable", "顶部"),
+            "ScrollUp": ("arrowtriangle.up.fill", "上滚"),
+            "ScrollDown": ("arrowtriangle.down.fill", "下滚"),
+            "ScrollLeft": ("arrowtriangle.left.fill", "左滚"),
+            "ScrollRight": ("arrowtriangle.right.fill", "右滚"),
+            "PadTap": ("hand.tap", "点按"),
+            "PadRight": ("hand.tap", "辅助点按"),
+            "PadScrollUp": ("arrow.up", "↑"),
+            "PadScrollDown": ("arrow.down", "↓"),
+            "PadScrollLeft": ("arrow.left", "←"),
+            "PadScrollRight": ("arrow.right", "→"),
+            "PadVertical": ("arrow.up.and.down", "纵向滚动"),
+            "PadHorizontal": ("arrow.left.and.right", "横向滚动"),
+            "PadZoomIn": ("plus.magnifyingglass", "放大"),
+            "PadZoomOut": ("minus.magnifyingglass", "缩小"),
+            "PadRotateCW": ("arrow.clockwise", "顺时针旋转"),
+            "PadRotateCCW": ("arrow.counterclockwise", "逆时针旋转"),
+            "PadSwipeLeft": ("arrow.left", "左滑"),
+            "PadSwipeRight": ("arrow.right", "右滑"),
+            "PadSwipeUp": ("arrow.up", "上滑"),
+            "PadSwipeDown": ("arrow.down", "下滑"),
+            "PadSmartZoom": ("magnifyingglass", "智能缩放"),
+            "F1": ("sun.min", "亮度降低"),
+            "F2": ("sun.max", "亮度提高"),
+            "F3": ("rectangle.3.group", "调度中心"),
+            "F4": ("magnifyingglass", "聚焦搜索"),
+            "F5": ("mic", "听写"),
+            "F6": ("moon", "勿扰模式"),
+            "F7": ("backward.fill", "上一首"),
+            "F8": ("playpause.fill", "播放暂停"),
+            "F9": ("forward.fill", "下一首"),
+            "F10": ("speaker.slash", "静音"),
+            "F11": ("speaker.wave.1", "降低音量"),
+            "F12": ("speaker.wave.3", "提高音量")
+        ]
+
+        guard let spec = symbols[code] else {
+            return "null"
+        }
+
+        if let cached = functionSymbolCache[code] {
+            return cached
+        }
+
+        var payload = ["fallback": spec.1]
+
+        if let original = NSImage(
+            systemSymbolName: spec.0,
+            accessibilityDescription: spec.1
+        ) {
+            let config = NSImage.SymbolConfiguration(
+                pointSize: 64,
+                weight: .regular
+            )
+            let image = original.withSymbolConfiguration(config)
+                ?? original
+
+            let rendered = NSImage(
+                size: NSSize(width: 96, height: 96),
+                flipped: false
+            ) { rect in
+                let scale = min(
+                    80 / max(image.size.width, 1),
+                    80 / max(image.size.height, 1)
+                )
+                let w = image.size.width * scale
+                let h = image.size.height * scale
+                image.draw(in: NSRect(
+                    x: rect.midX - w / 2,
+                    y: rect.midY - h / 2,
+                    width: w,
+                    height: h
+                ))
+                return true
+            }
+
+            if let tiff = rendered.tiffRepresentation,
+               let bitmap = NSBitmapImageRep(data: tiff),
+               let png = bitmap.representation(
+                   using: .png, properties: [:]
+               ) {
+                payload["image"] = "data:image/png;base64,"
+                    + png.base64EncodedString()
+            }
+        }
+
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: payload
+        ), let json = String(data: data, encoding: .utf8) else {
+            return "null"
+        }
+
+        functionSymbolCache[code] = json
+        return json
+    }
+}
+
+
+private func specialDiagnostic(_ message: String) {
+    guard ProcessInfo.processInfo.environment[
+        "KEYCAT_SPECIAL_DEBUG"
+    ] == "1" else { return }
+
+    FileHandle.standardError.write(
+        Data(("[KeyCat Debug] " + message + "\n").utf8)
+    )
+}
+
+
+// Reconstruct modifiers carried by software-generated shortcuts.
+extension AppDelegate {
+    func handleCGKeyDown(_ keyCode: Int, flags: CGEventFlags) {
+        // Observe asynchronously without delaying the input event.
+        if keyCode == 9 &&
+           flags.contains(.maskCommand) {
+            DispatchQueue.main.async { [weak self] in
+                self?.clipboardHUD.observeCG(keyCode, flags: flags)
+            }
+        }
+
+        let families: [(CGEventFlags, [Int], String)] = [
+            (.maskCommand, [55, 54], "MetaLeft"),
+            (.maskAlternate, [58, 61], "AltLeft"),
+            (.maskControl, [59, 62], "ControlLeft"),
+            (.maskShift, [56, 60], "ShiftLeft"),
+            (.maskSecondaryFn, [63], "Fn")
+        ]
+
+        guard let code = KeyMap.code(keyCode) else {
+            handleKey(keyCode, down: true)
+            return
+        }
+
+        if families.contains(where: { $0.1.contains(keyCode) }) {
+            handleKey(keyCode, down: true)
+            return
+        }
+
+        // A mouse macro may attach flags without separate modifier events.
+        for (flag, keys, _) in families {
+            guard flags.contains(flag) else { continue }
+
+            let physicallyHeld = keys.contains {
+                heldModifiers.contains($0)
+            }
+
+            if !physicallyHeld {
+                pulseShortcutModifier(keys[0])
+            }
+        }
+
+        let fnDown = flags.contains(.maskSecondaryFn)
+            || heldModifiers.contains(63)
+
+        if code.hasPrefix("F"),
+           let number = Int(code.dropFirst()),
+           (1...12).contains(number) {
+            specialDiagnostic(
+                "CG function key: \(code), Fn=\(fnDown)"
+            )
+            pulseSpecial(code, fnOverride: fnDown)
+        } else {
+            handleKey(keyCode, down: true)
+        }
+    }
+
+    func pulseShortcutModifier(_ keyCode: Int) {
+        guard let code = KeyMap.code(keyCode) else { return }
+
+        let token = UUID()
+        let alreadyActive = shortcutModifierTokens[keyCode] != nil
+
+        shortcutModifierTokens[keyCode] = token
+
+        if !alreadyActive {
+            js("cat.key('\(code)',true)")
+            specialDiagnostic("Shortcut modifier: \(code)")
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) {
+            [weak self] in
+
+            guard let self,
+                  self.shortcutModifierTokens[keyCode] == token
+            else { return }
+
+            self.shortcutModifierTokens.removeValue(forKey: keyCode)
+
+            // Do not release a modifier the user is physically holding.
+            guard !self.heldModifiers.contains(keyCode) else {
+                return
+            }
+
+            self.js("cat.key('\(code)',false)")
+        }
+    }
+}
+
+
+// Mouse button and Logitech shortcut visualization.
+
+extension AppDelegate {
+    func showMouseInput(_ kind: String, _ label: String) {
+        statisticsPopup(kind)
+        selectPointer(kind.hasPrefix("Pad") ? "trackpad" : "mouse")
+        let now = ProcessInfo.processInfo.systemUptime
+
+        if let last = mousePopupTimes[kind],
+           now - last < 0.15 { return }
+
+        mousePopupTimes[kind] = now
+
+        let symbol = functionKeyPresentation(
+            kind, fnOverride: false
+        )
+
+        guard let data = try? JSONSerialization.data(
+            withJSONObject: [kind, label]
+        ), let json = String(data: data, encoding: .utf8)
+        else { return }
+
+        js("cat.mousePopup(...\(json),\(symbol))")
+        specialDiagnostic("Mouse popup: \(kind)")
+    }
+
+    func handleMouseButton(_ number: Int) {
+        specialDiagnostic("Mouse button: \(number)")
+
+        switch number {
+        case 0: showMouseInput("MouseLeft", "左键")
+        case 1: showMouseInput("MouseRight", "右键")
+        case 2: showMouseInput("MouseMiddle", "中键")
+        case 3: showMouseInput("MouseBack", "后退")
+        case 4: showMouseInput("MouseForward", "前进")
+        default:
+            showMouseInput("Mouse\(number)", "鼠标 \(number)")
+        }
+    }
+
+    func handleMouseScroll(x: CGFloat, y: CGFloat) {
+        if abs(x) > 0.1 {
+            showMouseInput(
+                x > 0 ? "ScrollLeft" : "ScrollRight",
+                x > 0 ? "左滚" : "右滚"
+            )
+        }
+
+        if abs(y) > 0.1 {
+            showMouseInput(
+                y > 0 ? "ScrollUp" : "ScrollDown",
+                y > 0 ? "上滚" : "下滚"
+            )
+        }
+    }
+
+    func handleLogiShortcut(
+        _ keyCode: Int,
+        flags: CGEventFlags,
+        pid: Int32
+    ) {
+        guard [8, 9, 25, 36, 120].contains(keyCode)
+        else { return }
+
+        let modifiers = flags.intersection([
+            .maskCommand,
+            .maskControl,
+            .maskAlternate,
+            .maskShift
+        ])
+
+        let process = NSRunningApplication(
+            processIdentifier: pid
+        )
+
+        let source = [
+            process?.localizedName ?? "",
+            process?.bundleIdentifier ?? ""
+        ].joined(separator: " ").lowercased()
+
+        specialDiagnostic(
+            "Shortcut candidate: key=\(keyCode), " +
+            "flags=\(modifiers.rawValue), " +
+            "pid=\(pid), source=\(source)"
+        )
+
+        // Never classify ordinary keyboard input as a mouse button.
+        guard source.contains("logitech") ||
+              source.contains("logioptions") ||
+              source.contains("logi options") ||
+              source.contains("com.logi.") ||
+              source.contains("logi_")
+        else { return }
+
+        if keyCode == 8 && modifiers == .maskCommand {
+            showMouseInput("MouseForward", "前进")
+        } else if keyCode == 9 && modifiers == .maskCommand {
+            showMouseInput("MouseBack", "后退")
+        } else if keyCode == 36 && modifiers.isEmpty {
+            showMouseInput("MouseMiddle", "中键")
+        } else if keyCode == 120 && modifiers.isEmpty {
+            showMouseInput("MouseThumb", "拇指")
+        } else if keyCode == 25 &&
+            modifiers == [.maskCommand, .maskControl, .maskAlternate] {
+            showMouseInput("MouseTop", "顶部")
+        }
+    }
+
+    func startMouseHIDProbe() {
+        guard ProcessInfo.processInfo.environment[
+            "KEYCAT_SPECIAL_DEBUG"
+        ] == "1", mouseHIDProbe == nil else { return }
+
+        let manager = IOHIDManagerCreate(
+            kCFAllocatorDefault, IOOptionBits(0)
+        )
+
+        IOHIDManagerSetDeviceMatching(
+            manager, ["VendorID": 0x046D] as CFDictionary
+        )
+
+        IOHIDManagerRegisterInputValueCallback(
+            manager, { _, result, _, value in
+
+                guard result == kIOReturnSuccess else { return }
+
+                let element = IOHIDValueGetElement(value)
+                let page = IOHIDElementGetUsagePage(element)
+                let usage = IOHIDElementGetUsage(element)
+
+                guard page == 9 || page == 12 ||
+                      page >= 0xFF00 ||
+                      (page == 1 && usage == 0x38)
+                else { return }
+
+                guard IOHIDValueGetLength(value) <=
+                    MemoryLayout<Int>.size else { return }
+
+                let v = IOHIDValueGetIntegerValue(value)
+
+                specialDiagnostic(
+                    String(
+                        format: "Logi HID page=0x%04X usage=0x%04X",
+                        page, usage
+                    ) + " value=\(v)"
+                )
+            }, nil
+        )
+
+        IOHIDManagerScheduleWithRunLoop(
+            manager, CFRunLoopGetMain(),
+            CFRunLoopMode.commonModes.rawValue
+        )
+
+        let result = IOHIDManagerOpen(manager, IOOptionBits(0))
+
+        specialDiagnostic("Logi HID open: \(result)")
+
+        if result == kIOReturnSuccess {
+            mouseHIDProbe = manager
+        } else {
+            IOHIDManagerUnscheduleFromRunLoop(
+                manager, CFRunLoopGetMain(),
+                CFRunLoopMode.commonModes.rawValue
+            )
+        }
+    }
+}
+
+
+// Magic Trackpad + MX Master 3S device routing.
+extension AppDelegate {
+    func selectPointer(_ source: String) {
+        guard source != pointerDevice else { return }
+        pointerDevice = source
+        js("cat.pointerDevice('\(source)')")
+        specialDiagnostic("Pointer device: \(source)")
+    }
+
+    func pointerSource(_ event: NSEvent) -> String {
+        let t = ProcessInfo.processInfo.systemUptime
+
+        if rawPadLibrary != nil && rawPadLastCount >= 2 {
+            return "trackpad"
+        }
+
+        if t - pointerMouseAt < 0.12 &&
+           pointerMouseAt >= rawPadMotionAt {
+            return "mouse"
+        }
+
+        if event.subtype == .touch {
+            return "trackpad"
+        }
+
+        if rawPadLastCount > 0 &&
+           t - rawPadMotionAt < 0.15 {
+            return "trackpad"
+        }
+
+        if t - pointerMouseAt < 0.12 {
+            return "mouse"
+        }
+
+        return pointerDevice
+    }
+
+    func startPointerTracking() {
+        startRawTrackpad()
+        guard pointerManagers.isEmpty else { return }
+
+        for isPad in [false, true] {
+            let manager = IOHIDManagerCreate(
+                kCFAllocatorDefault, IOOptionBits(0)
+            )
+
+            let device = [
+                "VendorID": isPad ? 0x004C : 0x046D,
+                "ProductID": isPad ? 0x0265 : 0xB034
+            ]
+
+            IOHIDManagerSetDeviceMatching(
+                manager, device as CFDictionary
+            )
+
+            let elements: [[String: Int]] = [
+                ["UsagePage": 1, "Usage": 0x30],
+                ["UsagePage": 1, "Usage": 0x31],
+                ["UsagePage": 1, "Usage": 0x38],
+                ["UsagePage": 9],
+                ["UsagePage": 12, "Usage": 0x0238]
+            ]
+
+            IOHIDManagerSetInputValueMatchingMultiple(
+                manager, elements as CFArray
+            )
+
+            let callback: IOHIDValueCallback = isPad
+                ? padInputCallback : mouseInputCallback
+
+            IOHIDManagerRegisterInputValueCallback(
+                manager, callback,
+                Unmanaged.passUnretained(self).toOpaque()
+            )
+
+            IOHIDManagerScheduleWithRunLoop(
+                manager, CFRunLoopGetMain(),
+                CFRunLoopMode.commonModes.rawValue
+            )
+
+            let result = IOHIDManagerOpen(manager, IOOptionBits(0))
+            specialDiagnostic(
+                "Pointer HID \(isPad ? "trackpad" : "mouse"): \(result)"
+            )
+
+            if result == kIOReturnSuccess {
+                pointerManagers.append(manager)
+            } else {
+                IOHIDManagerUnscheduleFromRunLoop(
+                    manager, CFRunLoopGetMain(),
+                    CFRunLoopMode.commonModes.rawValue
+                )
+            }
+        }
+
+        let gestures: NSEvent.EventTypeMask = [
+            .magnify, .rotate, .swipe, .smartMagnify
+        ]
+
+        if let monitor = NSEvent.addGlobalMonitorForEvents(
+            matching: gestures,
+            handler: { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handlePadGesture(event)
+                }
+            }
+        ) {
+            pointerGestureMonitors.append(monitor)
+        }
+
+        if let monitor = NSEvent.addLocalMonitorForEvents(
+            matching: gestures,
+            handler: { [weak self] event in
+                MainActor.assumeIsolated {
+                    self?.handlePadGesture(event)
+                }
+                return event
+            }
+        ) {
+            pointerGestureMonitors.append(monitor)
+        }
+    }
+
+    func routePointerScroll(_ event: NSEvent) {
+        // Inertial scrolling does not mean the fingers are still touching.
+        guard event.momentumPhase.isEmpty else { return }
+
+        let x = event.scrollingDeltaX
+        let y = event.scrollingDeltaY
+
+        guard abs(x) + abs(y) > 0.01 else { return }
+
+        let t = ProcessInfo.processInfo.systemUptime
+
+        let isPad: Bool
+
+        let mouseWheelRecent =
+            t - pointerMouseWheelAt < 0.15
+
+        if rawPadLibrary != nil {
+
+            if rawPadLastCount >= 2 {
+                // Physical contact owns the gesture session.
+                // Never switch to mouse during this session.
+                isPad = true
+
+                // Pending, pinch, rotate and swipe must not
+                // be dispatched as ordinary scroll events.
+                guard rawPadLastCount == 2,
+                      rawPadMode == "scroll"
+                else { return }
+
+            } else if mouseWheelRecent {
+                isPad = false
+
+            } else if rawPadLastCount > 0 ||
+                      t - rawPadContactEndedAt < 0.18 {
+                // Ignore residual scroll events after release.
+                return
+
+            } else {
+                isPad = false
+            }
+
+        } else if mouseWheelRecent {
+            isPad = false
+
+        } else {
+            isPad = t - pointerPadWheelAt < 0.10
+        }
+
+        let route = isPad ? "trackpad" : "mouse"
+
+        if route != rawPadLastScrollRoute {
+            rawPadLastScrollRoute = route
+            specialDiagnostic(
+                "Raw scroll route: \(route), " +
+                "fingers=\(rawPadLastCount), " +
+                "mode=\(rawPadMode), " +
+                "mouseWheel=\(mouseWheelRecent)"
+            )
+        }
+
+        selectPointer(isPad ? "trackpad" : "mouse")
+
+        if isPad {
+            // Do not overwrite advanced gesture popups.
+            if rawPadLibrary != nil {
+                guard rawPadLastCount == 2,
+                      rawPadMode == "scroll"
+                else { return }
+            }
+
+            guard rawPadLastCount < 3,
+                  t >= rawPadGestureUntil else { return }
+
+            pendingDelta.x += x * 0.4
+            pendingDelta.y += -y * 0.4
+
+            if abs(x) > abs(y) {
+                showMouseInput(
+                    x > 0 ? "PadScrollLeft" : "PadScrollRight",
+                    x > 0 ? "←" : "→"
+                )
+            } else {
+                showMouseInput(
+                    y > 0 ? "PadScrollUp" : "PadScrollDown",
+                    y > 0 ? "↑" : "↓"
+                )
+            }
+        } else {
+            pendingDelta.y += -y * 0.4
+            if abs(x) > abs(y) {
+                handleMouseScroll(x: x, y: 0)
+            } else {
+                handleMouseScroll(x: 0, y: y)
+            }
+        }
+    }
+
+    func handlePadGesture(_ event: NSEvent) {
+        guard rawPadLibrary == nil else { return }
+        selectPointer("trackpad")
+
+        switch event.type {
+        case .magnify:
+            guard abs(event.magnification) > 0.001 else { return }
+            let zoomIn = event.magnification > 0
+            pendingDelta.x += event.magnification * 80
+
+            showMouseInput(
+                zoomIn ? "PadZoomIn" : "PadZoomOut",
+                zoomIn ? "放大" : "缩小"
+            )
+
+        case .rotate:
+            guard abs(event.rotation) > 0.05 else { return }
+            let ccw = event.rotation > 0
+            pendingDelta.x += CGFloat(event.rotation) * 0.8
+
+            showMouseInput(
+                ccw ? "PadRotateCCW" : "PadRotateCW",
+                "旋转"
+            )
+
+        case .swipe:
+            if abs(event.deltaX) > abs(event.deltaY) {
+                let left = event.deltaX > 0
+                pendingDelta.x += event.deltaX * 25
+                showMouseInput(
+                    left ? "PadSwipeLeft" : "PadSwipeRight",
+                    left ? "左滑" : "右滑"
+                )
+            } else {
+                let up = event.deltaY > 0
+                pendingDelta.y += event.deltaY * 25
+                showMouseInput(
+                    up ? "PadSwipeUp" : "PadSwipeDown",
+                    up ? "上滑" : "下滑"
+                )
+            }
+
+        case .smartMagnify:
+            showMouseInput("PadSmartZoom", "智能缩放")
+
+        default:
+            break
+        }
+
+        specialDiagnostic("Trackpad gesture: \(event.type.rawValue)")
+    }
+}
+
+private func recordPointerHID(
+    _ context: UnsafeMutableRawPointer?,
+    _ result: IOReturn,
+    _ value: IOHIDValue,
+    _ isPad: Bool
+) {
+    guard result == kIOReturnSuccess,
+          let context = context,
+          IOHIDValueGetLength(value) <= MemoryLayout<Int>.size
+    else { return }
+
+    guard IOHIDValueGetIntegerValue(value) != 0 else { return }
+
+    let element = IOHIDValueGetElement(value)
+    let page = IOHIDElementGetUsagePage(element)
+    let usage = IOHIDElementGetUsage(element)
+
+    let wheel = (page == 1 && usage == 0x38) ||
+                (page == 12 && usage == 0x0238)
+
+    let app = Unmanaged<AppDelegate>
+        .fromOpaque(context).takeUnretainedValue()
+
+    MainActor.assumeIsolated {
+        let t = ProcessInfo.processInfo.systemUptime
+
+        if isPad {
+            app.pointerPadAt = t
+            if wheel { app.pointerPadWheelAt = t }
+        } else {
+            app.pointerMouseAt = t
+            if wheel { app.pointerMouseWheelAt = t }
+        }
+    }
+}
+
+private let padInputCallback: IOHIDValueCallback = {
+    context, result, _, value in
+    recordPointerHID(context, result, value, true)
+}
+
+private let mouseInputCallback: IOHIDValueCallback = {
+    context, result, _, value in
+    recordPointerHID(context, result, value, false)
+}
+
+
+// MARK: - Raw multitouch gesture recognition
+
+private typealias RawMTCallback = @convention(c) (
+    UnsafeMutableRawPointer?,
+    UnsafeMutableRawPointer?,
+    Int32, Double, Int32
+) -> Int32
+
+private typealias RawMTCreateList = @convention(c) ()
+    -> UnsafeMutableRawPointer?
+
+private typealias RawMTRegister = @convention(c) (
+    UnsafeMutableRawPointer, RawMTCallback
+) -> Void
+
+private typealias RawMTStart = @convention(c) (
+    UnsafeMutableRawPointer, Int32
+) -> Void
+
+private weak var rawPadOwner: AppDelegate?
+private var rawPadLibrary: UnsafeMutableRawPointer?
+private var rawPadDevices: CFArray?
+private var rawPadAnchor: [Int32: CGPoint] = [:]
+private var rawPadLastCount = 0
+private var rawPadContactEndedAt: TimeInterval = -100
+private var rawPadMode = "pending"
+private var rawPadMotionAt: TimeInterval = -100
+private var rawPadPrevious: [Int32: CGPoint] = [:]
+private var rawPadLastScrollRoute = ""
+private var rawPadGestureUntil: TimeInterval = -100
+
+private let rawPadCallback: RawMTCallback = {
+    _, data, count, _, _ in
+
+    guard count >= 0, count <= 16 else { return 0 }
+
+    var points: [Int32: CGPoint] = [:]
+
+    if let data = data {
+        for i in 0..<Int(count) {
+            let base = data.advanced(by: i * 96)
+
+            let id = base.load(
+                fromByteOffset: 16, as: Int32.self
+            )
+
+            let state = base.load(
+                fromByteOffset: 20, as: Int32.self
+            )
+
+            let x = base.load(
+                fromByteOffset: 32, as: Float.self
+            )
+
+            let y = base.load(
+                fromByteOffset: 36, as: Float.self
+            )
+
+            guard x.isFinite, y.isFinite,
+                  (0...1).contains(x),
+                  (0...1).contains(y)
+            else { return 0 }
+
+            guard state == 3 || state == 4 else {
+                continue
+            }
+
+            points[id] = CGPoint(
+                x: CGFloat(x), y: CGFloat(y)
+            )
+        }
+    }
+
+    let frame = points
+
+    DispatchQueue.main.async {
+        rawPadOwner?.handleRawTrackpad(frame)
+    }
+
+    return 0
+}
+
+extension AppDelegate {
+    func startRawTrackpad() {
+        guard rawPadLibrary == nil else { return }
+
+        guard ProcessInfo.processInfo.environment[
+            "KEYCAT_DISABLE_RAW_PAD"
+        ] != "1" else { return }
+
+        let path = "/System/Library/PrivateFrameworks/" +
+            "MultitouchSupport.framework/MultitouchSupport"
+
+        guard let lib = dlopen(path, RTLD_NOW) else {
+            specialDiagnostic("Raw trackpad unavailable")
+            return
+        }
+
+        guard let create = dlsym(lib, "MTDeviceCreateList"),
+              let register = dlsym(
+                lib, "MTRegisterContactFrameCallback"
+              ),
+              let start = dlsym(lib, "MTDeviceStart")
+        else {
+            dlclose(lib)
+            return
+        }
+
+        let createList = unsafeBitCast(
+            create, to: RawMTCreateList.self
+        )
+
+        let registerCallback = unsafeBitCast(
+            register, to: RawMTRegister.self
+        )
+
+        let startDevice = unsafeBitCast(
+            start, to: RawMTStart.self
+        )
+
+        guard let list = createList() else {
+            dlclose(lib)
+            return
+        }
+
+        let devices = Unmanaged<CFArray>
+            .fromOpaque(list).takeRetainedValue()
+
+        let count = CFArrayGetCount(devices)
+
+        specialDiagnostic("Raw multitouch devices: \(count)")
+
+        // Only enable when there is one multitouch device.
+        guard count == 1,
+              let device = CFArrayGetValueAtIndex(devices, 0)
+        else {
+            dlclose(lib)
+            return
+        }
+
+        rawPadLibrary = lib
+        rawPadDevices = devices
+        rawPadOwner = self
+
+        let pointer = UnsafeMutableRawPointer(mutating: device)
+
+        registerCallback(pointer, rawPadCallback)
+        startDevice(pointer, 0)
+
+        specialDiagnostic("Raw trackpad listener requested")
+    }
+
+    func handleRawTrackpad(_ points: [Int32: CGPoint]) {
+        statisticsContacts(points.count)
+        let t = ProcessInfo.processInfo.systemUptime
+        let count = points.count
+        let ids = points.keys.sorted()
+        let ratio: CGFloat = 114.9 / 160
+
+        let previous = rawPadPrevious
+        rawPadPrevious = points
+
+        if count == 0 && rawPadLastCount > 0 {
+            rawPadContactEndedAt = t
+        }
+
+        if count != rawPadLastCount {
+            rawPadLastCount = count
+            specialDiagnostic("Trackpad fingers: \(count)")
+        }
+
+        guard count > 0 else {
+            rawPadAnchor = [:]
+            rawPadMode = "pending"
+            return
+        }
+
+        // A new contact configuration starts a new gesture.
+        if Set(points.keys) != Set(rawPadAnchor.keys) {
+            rawPadAnchor = points
+            rawPadMode = "pending"
+            rawPadMotionAt = t
+            selectPointer("trackpad")
+            return
+        }
+
+        // Ignore stationary fingers and small sensor noise.
+        var movement: CGFloat = 0
+
+        for id in ids {
+            if let p = points[id], let q = previous[id] {
+                movement = max(
+                    movement,
+                    hypot(p.x - q.x, (p.y - q.y) * ratio)
+                )
+            }
+        }
+
+        if movement > 0.0025 {
+            rawPadMotionAt = t
+
+            if pointerMouseAt < t - 0.06 {
+                selectPointer("trackpad")
+            }
+        }
+
+        guard count >= 2 else { return }
+
+        var tx: CGFloat = 0
+        var ty: CGFloat = 0
+
+        for id in ids {
+            guard let p = points[id],
+                  let q = rawPadAnchor[id]
+            else { return }
+
+            tx += p.x - q.x
+            ty += p.y - q.y
+        }
+
+        tx /= CGFloat(count)
+        ty /= CGFloat(count)
+
+        let translation = hypot(tx, ty * ratio)
+
+        if count == 2 {
+            guard let a = points[ids[0]],
+                  let b = points[ids[1]],
+                  let oa = rawPadAnchor[ids[0]],
+                  let ob = rawPadAnchor[ids[1]]
+            else { return }
+
+            let dx = b.x - a.x
+            let dy = (b.y - a.y) * ratio
+            let ox = ob.x - oa.x
+            let oy = (ob.y - oa.y) * ratio
+
+            let distance = hypot(dx, dy)
+            let oldDistance = hypot(ox, oy)
+
+            guard distance > 0.025,
+                  oldDistance > 0.025
+            else { return }
+
+            let zoom = CGFloat(
+                Darwin.log(Double(distance / oldDistance))
+            )
+
+            let angle = atan2(dy, dx) - atan2(oy, ox)
+            let rotation = atan2(sin(angle), cos(angle))
+
+            // Classify once per contact configuration.
+            if rawPadMode == "pending" {
+                let scrollScore = translation / 0.025
+                let zoomScore = abs(zoom) / 0.12
+                let rotateScore = abs(rotation) / 0.22
+
+                let strongest = max(
+                    scrollScore,
+                    max(zoomScore, rotateScore)
+                )
+
+                guard strongest >= 1 else { return }
+
+                if scrollScore == strongest {
+                    rawPadMode = "scroll"
+                } else if zoomScore == strongest {
+                    rawPadMode = "pinch"
+                } else {
+                    rawPadMode = "rotate"
+                }
+
+                specialDiagnostic(
+                    "Raw gesture locked: \(rawPadMode)"
+                )
+            }
+
+            if rawPadMode == "scroll" {
+                // Ordinary scrolling remains scrolling.
+                return
+            }
+
+            if rawPadMode == "pinch" &&
+               abs(zoom) >= 0.045 {
+
+                rawPadAnchor = points
+                rawPadGestureUntil = t + 0.25
+
+                showMouseInput(
+                    zoom > 0 ? "PadZoomIn" : "PadZoomOut",
+                    zoom > 0 ? "放大" : "缩小"
+                )
+            }
+
+            if rawPadMode == "rotate" &&
+               abs(rotation) >= 0.08 {
+
+                rawPadAnchor = points
+                rawPadGestureUntil = t + 0.25
+
+                showMouseInput(
+                    rotation > 0
+                        ? "PadRotateCCW" : "PadRotateCW",
+                    "旋转"
+                )
+            }
+
+        } else {
+            rawPadMode = "swipe"
+
+            guard translation > 0.055 else { return }
+
+            rawPadAnchor = points
+            rawPadGestureUntil = t + 0.25
+
+            let horizontal = abs(tx) > abs(ty * ratio)
+
+            let direction = horizontal
+                ? (tx > 0 ? "Right" : "Left")
+                : (ty > 0 ? "Up" : "Down")
+
+            pendingDelta.x += tx * 100
+            pendingDelta.y += ty * 100
+
+            showMouseInput(
+                "Pad\(count)Swipe\(direction)",
+                "\(count) 指 " +
+                (horizontal
+                    ? (tx > 0 ? "→" : "←")
+                    : (ty > 0 ? "↑" : "↓"))
+            )
+
+            specialDiagnostic(
+                "Raw gesture: \(count)-finger \(direction)"
+            )
+        }
+    }
+}
+
+
+// MARK: - Passive clipboard HUD
+
+private final class ClipboardHUDPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+
+// Native Liquid Glass speech bubble silhouette.
+private struct ClipboardHUDShape: SwiftUI.Shape {
+    func path(in rect: CGRect) -> SwiftUI.Path {
+        let w = rect.width
+        let h = rect.height - 7
+        let r: CGFloat = 17
+        let m = w / 2
+
+        var p = SwiftUI.Path()
+
+        p.move(to: CGPoint(x: r, y: 0))
+        p.addLine(to: CGPoint(x: w - r, y: 0))
+
+        p.addQuadCurve(
+            to: CGPoint(x: w, y: r),
+            control: CGPoint(x: w, y: 0)
+        )
+
+        p.addLine(to: CGPoint(x: w, y: h - r))
+
+        p.addQuadCurve(
+            to: CGPoint(x: w - r, y: h),
+            control: CGPoint(x: w, y: h)
+        )
+
+        p.addLine(to: CGPoint(x: m + 12, y: h))
+
+        p.addQuadCurve(
+            to: CGPoint(x: m + 7, y: h + 2),
+            control: CGPoint(x: m + 9, y: h)
+        )
+
+        p.addQuadCurve(
+            to: CGPoint(x: m, y: h + 7),
+            control: CGPoint(x: m + 2, y: h + 7)
+        )
+
+        p.addQuadCurve(
+            to: CGPoint(x: m - 7, y: h + 2),
+            control: CGPoint(x: m - 2, y: h + 7)
+        )
+
+        p.addQuadCurve(
+            to: CGPoint(x: m - 12, y: h),
+            control: CGPoint(x: m - 9, y: h)
+        )
+
+        p.addLine(to: CGPoint(x: r, y: h))
+
+        p.addQuadCurve(
+            to: CGPoint(x: 0, y: h - r),
+            control: CGPoint(x: 0, y: h)
+        )
+
+        p.addLine(to: CGPoint(x: 0, y: r))
+
+        p.addQuadCurve(
+            to: CGPoint(x: r, y: 0),
+            control: CGPoint(x: 0, y: 0)
+        )
+
+        p.closeSubpath()
+        return p
+    }
+}
+
+
+private struct ClipboardHUDPayload: Equatable {
+    var message: String = ""
+    var symbol: String = "checkmark.circle.fill"
+    var success: Bool = true
+}
+
+private final class ClipboardHUDModel: ObservableObject {
+    @Published var payload = ClipboardHUDPayload()
+}
+
+private struct ClipboardBubble: SwiftUI.View {
+    @ObservedObject var model: ClipboardHUDModel
+
+    private var content: some SwiftUI.View {
+        HStack(alignment: .center, spacing: 9) {
+            SwiftUI.Image(systemName: model.payload.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .symbolRenderingMode(.monochrome)
+                .foregroundStyle(
+                    model.payload.success
+                        ? Color.green : Color.primary
+                )
+                .fixedSize()
+
+            Text(model.payload.message)
+                .font(.custom(
+                    "Avenir Next", size: 13
+                ).weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .padding(.horizontal, 12)
+        .frame(width: 212, height: 37)
+        .padding(.bottom, 7)
+        .allowsHitTesting(false)
+    }
+
+    @ViewBuilder
+    var body: some SwiftUI.View {
+        if #available(macOS 26.0, *) {
+            content
+                .glassEffect(
+                    .regular,
+                    in: ClipboardHUDShape()
+                )
+                .padding(4)
+        } else {
+            content
+                .background(
+                    .regularMaterial,
+                    in: ClipboardHUDShape()
+                )
+                .padding(4)
+        }
+    }
+}
+
+@MainActor
+final class CatClipboardHUD {
+    weak var app: AppDelegate?
+
+    private var window: NSPanel?
+    private var bubble: NSHostingView<ClipboardBubble>?
+    private let hudModel = ClipboardHUDModel()
+    private var clipboardTimer: Timer?
+    private var candidateChange: Int?
+    private var candidateAt: TimeInterval = 0
+    private var monitors: [Any] = []
+
+    private var expires: TimeInterval = 0
+    private var pendingCopy: Int?
+    private var copyDeadline: TimeInterval = 0
+    private var lastChange: Int?
+    private var lastPoll: TimeInterval = 0
+
+    private var started = false
+    private var lastShortcutCode = -1
+    private var lastShortcutAt: TimeInterval = -100
+
+    init(app: AppDelegate) {
+        self.app = app
+    }
+
+    private func diagnostic(_ message: String) {
+        if ProcessInfo.processInfo.environment[
+            "KEYCAT_SPECIAL_DEBUG"
+        ] == "1" {
+            NSLog("%@", "[KeyCat HUD] \(message)")
+        }
+    }
+
+    func start() {
+        guard !started else { return }
+        started = true
+
+        lastChange = NSPasteboard.general.changeCount
+
+        // Prepare the panel once, without showing or activating it.
+        build()
+
+        let timer = Timer(
+            timeInterval: 0.05,
+            repeats: true
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.pollClipboard()
+            }
+        }
+
+        RunLoop.main.add(timer, forMode: .common)
+        clipboardTimer = timer
+
+        diagnostic("HUD clipboard observer v3 ready")
+
+        if ProcessInfo.processInfo.environment[
+            "KEYCAT_HUD_TEST"
+        ] == "1" {
+            DispatchQueue.main.asyncAfter(
+                deadline: .now() + 2
+            ) { [weak self] in
+                self?.show(
+                    "HUD 显示测试",
+                    "checkmark.circle.fill",
+                    true
+                )
+            }
+        }
+    }
+
+    // Only paste requires shortcut observation.
+    // Copy is detected from actual pasteboard changes.
+    func observeCG(
+        _ keyCode: Int,
+        flags: CGEventFlags
+    ) {
+        guard started,
+              app?.privacy == false,
+              keyCode == 9,
+              flags.contains(.maskCommand),
+              !flags.contains(.maskControl)
+        else { return }
+
+        let t = ProcessInfo.processInfo.systemUptime
+
+        if lastShortcutCode == keyCode &&
+           t - lastShortcutAt < 0.12 {
+            return
+        }
+
+        lastShortcutCode = keyCode
+        lastShortcutAt = t
+
+        diagnostic("Paste shortcut detected")
+        app?.statisticsClipboard("paste")
+        if let app, !app.cats.isEmpty {
+            app.main.js("cat.clipboardPaste()")
+        }
+        show("检测到粘贴", "doc.on.clipboard", false)
+    }
+
+    private func pollClipboard() {
+        guard started, let app else { return }
+
+        if app.privacy {
+            lastChange = nil
+            candidateChange = nil
+            return
+        }
+
+        let pb = NSPasteboard.general
+        let revision = pb.changeCount
+        let t = ProcessInfo.processInfo.systemUptime
+
+        // Establish a baseline at startup or after privacy mode.
+        guard let previous = lastChange else {
+            lastChange = revision
+            return
+        }
+
+        guard revision != previous else {
+            candidateChange = nil
+            return
+        }
+
+        // Briefly coalesce intermediate clear/write operations.
+        if candidateChange != revision {
+            candidateChange = revision
+            candidateAt = t
+            return
+        }
+
+        guard t - candidateAt >= 0.04 else {
+            return
+        }
+
+        // Follow Nexus: inspect every item's type metadata.
+        // Do not read text, image bytes or file paths.
+        var types = Set(
+            pb.types?.map(\.rawValue) ?? []
+        )
+
+        for item in pb.pasteboardItems ?? [] {
+            types.formUnion(
+                item.types.map(\.rawValue)
+            )
+        }
+
+        // Clipboard changed during inspection.
+        guard pb.changeCount == revision else {
+            return
+        }
+
+        // Consume this revision exactly once.
+        lastChange = revision
+        candidateChange = nil
+
+        guard !types.isEmpty else {
+            if !app.cats.isEmpty {
+                app.main.js("cat.clipboardClear()")
+            }
+            return
+        }
+
+        let sensitive: Set<String> = [
+            "org.nspasteboard.ConcealedType",
+            "org.nspasteboard.TransientType",
+            "org.nspasteboard.AutoGeneratedType"
+        ]
+
+        guard types.isDisjoint(with: sensitive) else {
+            diagnostic("Sensitive clipboard skipped")
+            if !app.cats.isEmpty {
+                app.main.js("cat.clipboardClear()")
+            }
+            return
+        }
+
+        let files: Set<String> = [
+            "public.file-url",
+            "NSFilenamesPboardType"
+        ]
+
+        let images: Set<String> = [
+            "public.image",
+            "public.png",
+            "public.tiff",
+            "public.jpeg",
+            "public.heic",
+            "public.heif",
+            "public.webp",
+            "com.compuserve.gif"
+        ]
+
+        let texts: Set<String> = [
+            "public.utf8-plain-text",
+            "public.utf16-plain-text",
+            "public.plain-text",
+            "public.text",
+            "public.rtf",
+            "public.html",
+            "public.url",
+            "NSStringPboardType"
+        ]
+
+        if !types.isDisjoint(with: files) {
+            diagnostic("Clipboard changed: files")
+            app.statisticsClipboard("files")
+            app.archiveController.capture("files", pasteboard: pb, revision: revision)
+            if !app.cats.isEmpty {
+                app.main.js("cat.clipboardCopy('files')")
+            }
+            show(
+                "已复制的文件",
+                "checkmark.circle.fill",
+                true
+            )
+        } else if !types.isDisjoint(with: images) {
+            diagnostic("Clipboard changed: image")
+            app.statisticsClipboard("image")
+            app.archiveController.capture("image", pasteboard: pb, revision: revision)
+            if !app.cats.isEmpty {
+                app.main.js("cat.clipboardCopy('image')")
+            }
+            show(
+                "已复制的图片",
+                "checkmark.circle.fill",
+                true
+            )
+        } else if !types.isDisjoint(with: texts) {
+            diagnostic("Clipboard changed: text")
+            app.statisticsClipboard("text")
+            app.archiveController.capture("text", pasteboard: pb, revision: revision)
+            if !app.cats.isEmpty {
+                app.main.js("cat.clipboardCopy('text')")
+            }
+            show(
+                "已复制的文字",
+                "checkmark.circle.fill",
+                true
+            )
+        } else {
+            diagnostic("Clipboard changed: other")
+            app.statisticsClipboard("other")
+            if !app.cats.isEmpty {
+                app.main.js("cat.clipboardCopy('other')")
+            }
+            show(
+                "剪贴板已更新",
+                "checkmark.circle.fill",
+                true
+            )
+        }
+    }
+
+    private func build() {
+        let frame = NSRect(
+            x: 0, y: 0, width: 220, height: 52
+        )
+
+        let p = ClipboardHUDPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = false
+        p.ignoresMouseEvents = true
+        p.hidesOnDeactivate = false
+        p.isReleasedWhenClosed = false
+        p.level = .floating
+        p.collectionBehavior = [
+            .canJoinAllSpaces,
+            .stationary,
+            .fullScreenAuxiliary,
+            .ignoresCycle
+        ]
+
+        let v = NSHostingView(
+            rootView: ClipboardBubble(model: hudModel)
+        )
+        v.frame = frame
+        v.autoresizingMask = [.width, .height]
+        p.contentView = v
+
+        window = p
+        bubble = v
+    }
+
+    private func position() {
+        guard let app,
+              !app.cats.isEmpty,
+              let window
+        else { return }
+
+        let head = app.main.headOnScreen
+        let cat = app.panel.frame
+
+        let screen = NSScreen.screens.first {
+            $0.frame.contains(head)
+        } ?? app.panel.screen ?? NSScreen.main
+
+        guard let visible = screen?.visibleFrame else {
+            return
+        }
+
+        let w = window.frame.width
+        let h = window.frame.height
+
+        let x = min(
+            visible.maxX - w,
+            max(visible.minX, head.x - cat.width * 0.065 - w / 2)
+        )
+
+        let y = min(
+            visible.maxY - h,
+            max(visible.minY, head.y + cat.height * 0.15 + 4)
+        )
+
+        window.setFrameOrigin(NSPoint(x: x, y: y))
+    }
+
+    private func show(
+        _ text: String,
+        _ icon: String,
+        _ success: Bool
+    ) {
+        guard let app,
+              !app.cats.isEmpty,
+              app.panel.isVisible,
+              !app.privacy
+        else { return }
+
+        diagnostic("Show requested: \(text)")
+        if window == nil { build() }
+
+        let payload = ClipboardHUDPayload(
+            message: text,
+            symbol: icon,
+            success: success
+        )
+
+        if hudModel.payload != payload {
+            hudModel.payload = payload
+        }
+
+        expires =
+            ProcessInfo.processInfo.systemUptime + 1.2
+
+        position()
+        window?.alphaValue = 1
+
+        if window?.isVisible != true {
+            window?.orderFrontRegardless()
+            diagnostic("Panel ordered front")
+        }
+    }
+
+    func tick() {
+        guard started, let app else { return }
+
+        if app.privacy {
+            window?.orderOut(nil)
+            return
+        }
+
+        guard window?.isVisible == true else {
+            return
+        }
+
+        let t = ProcessInfo.processInfo.systemUptime
+
+        guard !app.cats.isEmpty,
+              app.panel.isVisible,
+              t < expires
+        else {
+            window?.orderOut(nil)
+            return
+        }
+
+        position()
+
+        window?.alphaValue = CGFloat(
+            min(1, max(0, (expires - t) / 0.20))
+        )
+    }
 }

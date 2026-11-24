@@ -43,10 +43,202 @@
   button { flex: 1; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--line); background: var(--card);
     color: var(--text); font: inherit; cursor: pointer; }
   button:active { background: var(--line); }
+
+  [hidden] { display: none !important; }
+  .stats-tabs {
+    display: flex; gap: 5px;
+    margin-bottom: 15px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: 11px;
+  }
+  .stats-tabs button {
+    padding: 9px 5px;
+    border: none;
+    background: transparent;
+  }
+  .stats-tabs button.selected {
+    background: var(--line);
+    font-weight: 650;
+  }
+  select, input[type=date] {
+    border: 1px solid var(--line);
+    background: var(--card);
+    color: var(--text);
+    font: inherit;
+    padding: 7px 10px;
+    border-radius: 7px;
+  }
+  #customRange {
+    display: flex; align-items: center;
+    gap: 6px; flex-wrap: wrap; margin-top: 10px;
+  }
+  .metric-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .metric-value {
+    font-size: 27px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-row {
+    display: grid;
+    grid-template-columns: minmax(95px, 1.4fr) 2fr 65px;
+    gap: 9px;
+    align-items: center;
+    min-height: 34px;
+    border-bottom: 1px solid var(--line);
+  }
+  .detail-row:last-child { border-bottom: none; }
+  .detail-row .count {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .detail-track {
+    height: 7px;
+    border-radius: 5px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .detail-track span {
+    display: block;
+    height: 100%;
+    border-radius: 5px;
+    background: var(--accent);
+  }
+  .trend-scroll {
+    overflow-x: auto;
+    padding-top: 8px;
+  }
+  .trend-chart {
+    display: flex;
+    align-items: flex-end;
+    min-height: 165px;
+    gap: 7px;
+  }
+  .trend-column {
+    flex: 1 0 26px;
+    text-align: center;
+    font-size: 9px;
+    color: var(--muted);
+  }
+  .trend-column .value {
+    font-size: 10px;
+    font-variant-numeric: tabular-nums;
+  }
+  .trend-column .stick {
+    background: var(--bar);
+    border-radius: 4px 4px 0 0;
+    margin: 4px auto;
+    width: 65%;
+  }
+  .db-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  #statisticsNotice {
+    padding: 3px 0 15px;
+    line-height: 1.6;
+  }
   #saved { text-align: center; margin-top: 8px; min-height: 16px; }
+
+  .stats-tabs { flex-wrap: wrap; }
+  .stats-tabs button { flex: 1 0 auto; min-width: 65px; }
+  .archive-actions { display:flex; gap:7px; flex-wrap:wrap; margin-top:12px; }
+  .archive-actions button { flex: 1 1 auto; }
+  .archive-setting { display:flex; gap:8px; align-items:center; padding:9px 0; }
+  .archive-setting input { accent-color:var(--accent); }
+  .archive-preview { white-space:pre-wrap; overflow-wrap:anywhere; max-height:115px; overflow:hidden; font-size:13px; margin:8px 0; }
+  .archive-search { border:1px solid var(--line); border-radius:8px; padding:8px; color:var(--text); background:var(--card); font:inherit; flex:1; min-width:110px; }
+  .archive-header { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .archive-milestone { padding:10px 0; border-bottom:1px solid var(--line); }
+  .archive-milestone:last-child { border-bottom:none; }
+  .archive-milestone b { font-size:14px; }
+  .archive-milestone .meter { margin:8px 0 3px; }
+  .archive-milestone .hint { margin-top:3px; }
+  .archive-note { font-size:12px; color:var(--muted); line-height:1.65; overflow-wrap:anywhere; }
+  .archive-path { overflow-wrap:anywhere; padding:8px 0; color:var(--muted); }
+  button:disabled { opacity:.45; cursor:default; }
+
+  /* Compact native-style statistics workspace. */
+  body { padding:16px 18px 20px; font-size:13px; }
+  .stats-tabs { position:sticky; top:0; z-index:10; backdrop-filter:blur(24px); -webkit-backdrop-filter:blur(24px); background:var(--bg); gap:3px; margin-bottom:12px; }
+  .stats-tabs button { padding:7px 3px; font-size:12px; min-width:55px; }
+  .card { padding:15px; margin-bottom:12px; border-radius:12px; }
+  h2 { font-size:14px; font-weight:650; color:var(--text); }
+  #rangeControls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 12px; }
+  #customRange { width:100%; margin:0; }
+  #customRange input { min-width:0; flex:1 1 150px; }
+  .metric-grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:9px; }
+  .metric-tile { background:var(--bg); border-radius:9px; padding:10px 12px; min-width:0; }
+  .metric-value { font-size:24px; font-weight:650; letter-spacing:-.5px; margin-top:3px; }
+  .trend-controls { display:flex; gap:7px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+  .trend-controls select { padding:6px 8px; }
+  .trend-legend { display:flex; flex-wrap:wrap; gap:6px; margin:10px 0 4px; }
+  .trend-legend button { flex:none; display:inline-flex; align-items:center; gap:6px; padding:5px 8px; font-size:11px; }
+  .trend-legend button.off { opacity:.45; text-decoration:line-through; }
+  .trend-dot { width:8px; height:8px; border-radius:50%; display:inline-block; flex:none; }
+  .precise-plot { position:relative; margin-top:6px; }
+  .precise-plot svg { display:block; width:100%; height:220px; overflow:visible; touch-action:pan-y; }
+  .precise-plot .tooltip { position:absolute; z-index:2; pointer-events:none; background:var(--card); border:1px solid var(--line); box-shadow:0 3px 15px #0003; border-radius:8px; padding:8px 10px; font-size:11px; max-width:90%; font-variant-numeric:tabular-nums; }
+  .precise-plot .tooltip div { white-space:nowrap; line-height:1.7; }
+  .trend-note { font-size:11px; color:var(--muted); line-height:1.6; margin:6px 0; }
+  .event-scroll { max-height:300px; overflow:auto; }
+  .event-row { display:grid; grid-template-columns:minmax(152px,1.5fr) minmax(80px,1fr) minmax(90px,1fr) 50px; align-items:center; gap:6px; padding:8px 0; border-bottom:1px solid var(--line); font-size:11px; font-variant-numeric:tabular-nums; }
+  .event-row > :last-child { text-align:right; }
+  .event-row .event-label { overflow-wrap:anywhere; }
+  .event-row.header { position:sticky; top:0; background:var(--card); color:var(--muted); font-weight:600; }
+  .detail-meta { font-size:10px; color:var(--muted); margin-top:2px; }
+  @media(max-width:480px){.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr));}.event-row{grid-template-columns:minmax(120px,1.5fr) 1fr 1fr 36px;font-size:10px;}.stats-tabs button{min-width:48px;}}
+  .fish-history-table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; }
+  .fish-history-table th,.fish-history-table td { padding:9px 4px; text-align:right; border-bottom:1px solid var(--line); }
+  .fish-history-table th:first-child,.fish-history-table td:first-child { text-align:left; }
+  .fish-history-table th { font-weight:500; color:var(--muted); font-size:11px; }
+  .fish-history-table tr:last-child td { border-bottom:0; }
+  .fish-history-summary { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:14px; }
+  .fish-history-summary strong { display:block; font-size:22px; font-variant-numeric:tabular-nums; margin-top:3px; }
+  .fish-history-filter { display:flex; align-items:center; gap:8px; margin:12px 0; flex-wrap:wrap; }
+  .fish-history-filter select { flex:0 1 auto; }
 </style>
 </head>
 <body>
+<div class="stats-tabs" id="statsTabs">
+  <button data-page="today" class="selected">今日小结</button>
+  <button data-page="history">历史趋势</button>
+  <button data-page="input">输入详情</button>
+  <button data-page="database">数据库</button>
+  <button data-page="achievements">成就</button>
+  <button data-page="clipboard">剪贴板</button>
+  <button data-page="backup">备份</button>
+</div>
+
+<div id="rangeControls" class="card" hidden>
+  <select id="statsRange">
+    <option value="recent15">最近 15 分钟</option>
+    <option value="recent60">最近 1 小时</option>
+    <option value="today">今天</option>
+    <option value="yesterday">昨天</option>
+    <option value="7" selected>最近 7 天</option>
+    <option value="30">最近 30 天</option>
+    <option value="month">本月</option>
+    <option value="year">本年</option>
+    <option value="all">全部历史</option>
+    <option value="custom">自定义时间</option>
+  </select>
+  <div id="customRange" hidden>
+    <input type="datetime-local" step="0.001" id="rangeStart">
+    <span>至</span>
+    <input type="datetime-local" step="0.001" id="rangeEnd">
+    <button id="applyRange">查询</button>
+  </div>
+</div>
+
+<section id="legacyToday">
 <div class="card top">
   <div class="placeholder" id="portrait"></div>
   <div>
@@ -68,6 +260,10 @@
   <div class="chart" id="chart"><div class="tip" id="tip"></div></div>
   <div class="days" id="dayNames"></div>
 </div>
+</section>
+<section id="inputDashboard"></section>
+<div class="hint" id="statisticsNotice"></div>
+
 <div class="bar">
   <button id="save">保存成图片</button>
   <button id="refresh">刷新</button>
@@ -202,8 +398,8 @@ function drawCard() {
 }
 
 document.getElementById('save').addEventListener('click', () => {
-  if (!data) return;
-  const url = drawCard().toDataURL('image/png');
+  if (!data && !inputData) return;
+  const url = drawExpandedCard().toDataURL('image/png');
   const d = new Date(), name = `KeyCat-小结-${dayKey(d)}.png`;
   if (window.webkit?.messageHandlers?.stats) {
     send({ save: { name, base64: url.split(',')[1] } });
@@ -224,5 +420,9 @@ if (new URLSearchParams(location.search).has('demo')) {
   initStats({ firstMet: '2026-09-01', bond: 70, days });
 }
 </script>
+<script src="stats-extra.js"></script>
+<script src="stats-archive.js"></script>
+<script src="stats-precise.js"></script>
+<script src="stats-fish.js"></script>
 </body>
 </html>

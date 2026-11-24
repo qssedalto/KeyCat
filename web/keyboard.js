@@ -7,34 +7,38 @@
   const U = 0.15;          // one key unit in world space
   const CAP = 0.129;       // keycap footprint for a 1u key
   const ROWS = [
-    [['Escape', 1, 'esc', 'orange'], ['Digit1', 1, '1'], ['Digit2', 1, '2'], ['Digit3', 1, '3'], ['Digit4', 1, '4'],
+    [['Escape', 1.5, 'esc', 'orange'],
+     ...Array.from({length: 12}, (_, i) =>
+       ['F' + (i + 1), 1.04, 'F' + (i + 1), 'mod']),
+     ['ScreenLock', 1, 'lock', 'mod']],
+    [['Backquote', 1, '`'], ['Digit1', 1, '1'], ['Digit2', 1, '2'], ['Digit3', 1, '3'], ['Digit4', 1, '4'],
      ['Digit5', 1, '5'], ['Digit6', 1, '6'], ['Digit7', 1, '7'], ['Digit8', 1, '8'], ['Digit9', 1, '9'],
      ['Digit0', 1, '0'], ['Minus', 1, '-'], ['Equal', 1, '='], ['Backspace', 2, '⌫', 'mod']],
     [['Tab', 1.5, '⇥', 'mod'], ['KeyQ', 1, 'Q'], ['KeyW', 1, 'W'], ['KeyE', 1, 'E'], ['KeyR', 1, 'R'], ['KeyT', 1, 'T'],
      ['KeyY', 1, 'Y'], ['KeyU', 1, 'U'], ['KeyI', 1, 'I'], ['KeyO', 1, 'O'], ['KeyP', 1, 'P'],
      ['BracketLeft', 1, '['], ['BracketRight', 1, ']'], ['Backslash', 1.5, '\\', 'mod']],
-    [['CapsLock', 1.75, '⇪', 'mod'], ['KeyA', 1, 'A'], ['KeyS', 1, 'S'], ['KeyD', 1, 'D'], ['KeyF', 1, 'F'],
+    [['CapsLock', 1.75, '中 / 英', 'mod'], ['KeyA', 1, 'A'], ['KeyS', 1, 'S'], ['KeyD', 1, 'D'], ['KeyF', 1, 'F'],
      ['KeyG', 1, 'G'], ['KeyH', 1, 'H'], ['KeyJ', 1, 'J'], ['KeyK', 1, 'K'], ['KeyL', 1, 'L'],
      ['Semicolon', 1, ';'], ['Quote', 1, "'"], ['Enter', 2.25, '⏎', 'orange']],
     [['ShiftLeft', 2.25, '⇧', 'mod'], ['KeyZ', 1, 'Z'], ['KeyX', 1, 'X'], ['KeyC', 1, 'C'], ['KeyV', 1, 'V'],
      ['KeyB', 1, 'B'], ['KeyN', 1, 'N'], ['KeyM', 1, 'M'], ['Comma', 1, ','], ['Period', 1, '.'],
      ['Slash', 1, '/'], ['ShiftRight', 1.75, '⇧', 'mod'], ['ArrowUp', 1, '↑', 'mod']],
-    [['ControlLeft', 1.25, '⌃', 'mod'], ['AltLeft', 1.25, '⌥', 'mod'], ['MetaLeft', 1.25, '⌘', 'mod'],
-     ['Space', 6.25, 'space'], ['MetaRight', 1, '⌘', 'mod'], ['ArrowLeft', 1, '←', 'mod'],
+    [['Fn', 1, 'fn', 'mod'], ['ControlLeft', 1.25, '⌃', 'mod'], ['AltLeft', 1.25, '⌥', 'mod'], ['MetaLeft', 1.25, '⌘', 'mod'],
+     ['Space', 5.25, 'space'], ['MetaRight', 1, '⌘', 'mod'], ['AltRight', 1, '⌥', 'mod'], ['ArrowLeft', 1, '←', 'mod'],
      ['ArrowDown', 1, '↓', 'mod'], ['ArrowRight', 1, '→', 'mod']],
   ];
   // Aliases for keys this board has no cap for.
   const ALIAS = {
-    Backquote: 'Escape', Delete: 'Backspace', Fn: 'ControlLeft', ControlRight: 'MetaRight',
-    AltRight: 'MetaRight', IntlBackslash: 'ShiftLeft', NumpadEnter: 'Enter', ContextMenu: 'MetaRight',
+    Delete: 'Backspace', ControlRight: 'MetaRight',
+    IntlBackslash: 'ShiftLeft', NumpadEnter: 'Enter', ContextMenu: 'MetaRight',
   };
-  for (let i = 1; i <= 12; i++) ALIAS['F' + i] = 'Digit' + (i === 10 ? 0 : i === 11 ? 'Minus' : i === 12 ? 'Equal' : i);
-  ALIAS.F11 = 'Minus'; ALIAS.F12 = 'Equal';
+
+
   for (let i = 0; i <= 9; i++) ALIAS['Numpad' + i] = 'Digit' + i;
   Object.assign(ALIAS, { NumpadAdd: 'Equal', NumpadSubtract: 'Minus', NumpadMultiply: 'Digit8', NumpadDivide: 'Slash', NumpadDecimal: 'Period', NumpadEqual: 'Equal' });
 
   // Keys the user types with the left hand; the cat presses them with the paw on screen right.
-  const LEFT_HAND = new Set(['Escape', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Tab', 'KeyQ', 'KeyW', 'KeyE',
+  const LEFT_HAND = new Set(['Backquote', 'Fn', 'F1', 'F2', 'F3', 'F4', 'F5', 'F6', 'Escape', 'Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5', 'Tab', 'KeyQ', 'KeyW', 'KeyE',
     'KeyR', 'KeyT', 'CapsLock', 'KeyA', 'KeyS', 'KeyD', 'KeyF', 'KeyG', 'ShiftLeft', 'KeyZ', 'KeyX', 'KeyC', 'KeyV',
     'KeyB', 'ControlLeft', 'AltLeft', 'MetaLeft']);
 
@@ -44,7 +48,7 @@
   board.rotation.x = 0.06;
   K.scene.add(board);
 
-  const W = 15 * U + 0.16, D = 5 * U + 0.16, H = 0.12;
+  const W = 15 * U + 0.16, D = ROWS.length * U + 0.16, H = 0.12;
   function slab(w, d, h, r, color, y) {
     const s = new THREE.Shape();
     const x0 = -w / 2, z0 = -d / 2;
@@ -90,7 +94,7 @@
       const cx = u + width / 2;
       u += width;
       // user space → world: mirrored left/right, number row towards the camera.
-      const x = (7.5 - cx) * U, z = (r - 2) * -U;
+      const x = (7.5 - cx) * U, z = (r - (ROWS.length - 1) / 2) * -U;
       const top = new THREE.MeshBasicMaterial({ color: COLORS[kind].clone() });
       const side = kind === 'mod' ? modSide : kind === 'orange' ? orangeSide : sideMat;
       const cap = new THREE.Mesh(capGeo, [side, top, K.flat('#1f1f1d')]);
@@ -161,13 +165,13 @@
   // (towards the viewer, the way the cat holds it), palm hump at the back under the cat's paw,
   // a dark sticker outline, and a cable trailing off to the side.
   const mouse = new THREE.Group();
-  const MOUSE_HOME = V(-1.2, 0.02, 0.96);
+  const MOUSE_HOME = V(-1.30, 0.02, 0.66);
   mouse.position.copy(MOUSE_HOME);
   // How far the mouse may slide right before its outline (0.19 from its centre, click squash
   // included) would touch the keyboard's cream edge.
   const MOUSE_ROOM = board.position.x - (W + 0.05) / 2 - 0.19 - MOUSE_HOME.x;
   const shape = new THREE.Group();
-  shape.rotation.y = -0.18;
+  shape.rotation.y = 0;
   mouse.add(shape);
   const MW = 0.145, MH = 0.1, ML = 0.21;
   const domeGeo = new THREE.SphereGeometry(1, 40, 24, 0, Math.PI * 2, 0, Math.PI / 2);
@@ -222,7 +226,7 @@
   const bodyWhite = new THREE.Color('#ffffff'), bodyFlat = new THREE.Color('#f8f7f0'), bodyLit = new THREE.Color('#dff09a');
   // Cable: leaves the front of the mouse and curls away to the left, off the desk.
   const cable = new K.TaperTube(24, 6, K.flat('#2a2a27'), 1);
-  K.scene.add(cable.mesh);
+  // Wireless mouse: cable intentionally omitted.
   const cableStart = V(0, 0, 0), cableEnd = V(-1.6, 0.02, 1.7), cableMid = V(0, 0, 0);
   const faceTop = V(0, 0, 0);
   K.mouseProp = {
@@ -289,6 +293,126 @@
   // sticker edge. Blue, so it never reads as the white mouse; the handle faces out to the left,
   // so its loop shows in silhouette, and steam curls up while it sits there. Fades so it can fall
   // out of sight and come back later.
+
+
+
+  // Apple Magic Trackpad.
+  const trackpad = new THREE.Group();
+
+  // Match the physical width ratio of Magic Trackpad and MX Master 3S.
+  const PAD_W = (MW * 2) * 160 / 84.3;
+  const PAD_D = PAD_W * 114.9 / 160;
+
+  const PAD_FRONT = PAD_W * 4.9 / 160;
+  const PAD_REAR = PAD_W * 10.9 / 160;
+
+  const TRACKPAD_HOME = V(-1.30, 0.02, 1.34);
+  trackpad.position.copy(TRACKPAD_HOME);
+  trackpad.rotation.set(0, 0, 0);
+
+  // The cat faces the camera: the rear edge faces the viewer.
+  function padHeight(z) {
+    return K.mix(
+      PAD_FRONT,
+      PAD_REAR,
+      K.clamp(z / PAD_D + 0.5, 0, 1)
+    );
+  }
+
+  function padLayer(w, d, radius, color, bottom, top) {
+    const mesh = slab(w, d, 1, radius, color, 0);
+    const pos = mesh.geometry.attributes.position;
+
+    for (let i = 0; i < pos.count; i++) {
+      const h = padHeight(pos.getZ(i));
+      pos.setY(
+        i,
+        K.mix(bottom(h), top(h), pos.getY(i))
+      );
+    }
+
+    pos.needsUpdate = true;
+    mesh.geometry.computeVertexNormals();
+    mesh.geometry.computeBoundingBox();
+    mesh.geometry.computeBoundingSphere();
+
+    return mesh;
+  }
+
+  const padOutline = padLayer(
+    PAD_W + 0.022,
+    PAD_D + 0.022,
+    0.034,
+    '#f4f1e6',
+    h => -0.004,
+    h => h - 0.008
+  );
+
+  const padCase = padLayer(
+    PAD_W,
+    PAD_D,
+    0.029,
+    '#aeb4b7',
+    h => 0,
+    h => h - 0.005
+  );
+
+  const padSurface = padLayer(
+    PAD_W - 0.008,
+    PAD_D - 0.008,
+    0.026,
+    '#efefeb',
+    h => h - 0.005,
+    h => h
+  );
+
+  trackpad.add(padOutline, padCase, padSurface);
+  K.scene.add(trackpad);
+
+  K.trackpadProp = {
+    group: trackpad,
+    home: TRACKPAD_HOME,
+    hitMeshes: [padSurface],
+    offset: V(0, 0, 0),
+
+    top(out) {
+      trackpad.updateMatrixWorld(true);
+
+      const x = K.clamp(
+        this.offset.x,
+        -PAD_W * 0.38,
+        PAD_W * 0.38
+      );
+
+      const z = K.clamp(
+        this.offset.z,
+        -PAD_D * 0.38,
+        PAD_D * 0.38
+      );
+
+      return out.set(
+        x,
+        padHeight(z) + 0.012,
+        z
+      ).applyMatrix4(trackpad.matrixWorld);
+    },
+
+    setVisible(on) {
+      trackpad.visible = on;
+    }
+  };
+
+  // Preserve drag hit-testing and dual-cat visibility.
+  K.mouseProp.hitMeshes.push(padSurface);
+
+  const originalMouseVisibility =
+    K.mouseProp.setVisible.bind(K.mouseProp);
+
+  K.mouseProp.setVisible = function(on) {
+    originalMouseVisibility(on);
+    K.trackpadProp.setVisible(on);
+  };
+
   const cup = new THREE.Group();
   const CUP_HOME = V(-1.0, 0.02, -0.28);
   cup.position.copy(CUP_HOME);

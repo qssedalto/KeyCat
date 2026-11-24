@@ -273,7 +273,7 @@
   const STOP_HOLD = 1.1;
   function stopping(t) { return !!S.stop && t - S.stop.last < STOP_HOLD && S.lying && S.lieAt === 'board' && !S.lying.up; }
 
-  function key(code, down) {
+  function key(code, down, symbol = null) {
     const t = now();
     if (MODS.has(code)) { if (down) S.mods.add(code); else S.mods.delete(code); }
     if (down) { noteInput('key'); S.lastUserKey = t; }
@@ -299,7 +299,7 @@
       k.down = true;
       S.lastKey = t;
       S.strokes.push(t);
-      if (!opts.privacy) popup(k, t, 1);
+      if (!opts.privacy) popup(k, t, 1, k.label, symbol);
       // 阻止打字: with the keyboard taken, typing gets a paw held up at you and a wink.
       if (S.lying && S.lieAt === 'board' && P.lie.x > 0.6) {
         if (!stopping(t)) {
@@ -326,7 +326,7 @@
     // Mashing the keyboard (four or more keys inside 150 ms) is upsetting.
     if (S.strokes.filter(s => t - s < 0.15).length >= TUNING.mashKeys) poke(0.3, t);
     // F keys have no caps of their own and press the digit below; the label still names the F key.
-    if (!opts.privacy) popup(k, t, paw.side, /^F\d+$/.test(code) ? code : k.label);
+    if (!opts.privacy) popup(k, t, paw.side, /^F\d+$/.test(code) ? code : k.label, symbol);
     shortcut(k.code, code, t, paw);
   }
 
@@ -380,17 +380,122 @@
       S.act = { kind: 'nod', t0: t + 0.05, dur: 0.7, side: 1 };
       cat.head.getWorldPosition(tmp3);
       effect('check', tmp3.clone().add(V(-0.55, 0.4, 0.1)), 0.9, 0.2, V(0, 0.2, 0), 44);
-    } else if (mod && name === 'KeyC') {
-      if (S.clip) scene.remove(S.clip.sprite);
-      const sprite = fxSprite('card', 44);
-      keyboard.keyTop(keyboard.resolve(code), sprite.position);
-      S.clip = { sprite, t0: t, from: sprite.position.clone(), pasteAt: -1 };
-      scene.add(sprite);
-    } else if (mod && name === 'KeyV' && S.clip && S.clip.pasteAt < 0) {
-      S.clip.pasteAt = t;
-      S.clip.from = S.clip.sprite.position.clone();
-      S.clip.to = keyboard.keyTop(keyboard.resolve(code), V());
+    } else if (
+      mod && name === 'KeyC' &&
+      !window.webkit?.messageHandlers?.cat
+    ) {
+      clipboardCopy('text', code);
+
+    } else if (
+      mod && name === 'KeyV' &&
+      !window.webkit?.messageHandlers?.cat
+    ) {
+      clipboardPaste();
     }
+  }
+
+
+  function clearClipboardSprite() {
+    if (!S.clip) return;
+
+    scene.remove(S.clip.sprite);
+    S.clip.sprite.material.dispose();
+    S.clip = null;
+  }
+
+  function clipboardCopy(kind, originCode = null) {
+    if (opts.privacy) return;
+
+    const t = now();
+
+    clearClipboardSprite();
+
+    const textureKind = {
+      text: 'card',
+      files: 'clipFolder',
+      image: 'clipImage',
+      other: 'card'
+    }[kind] || 'card';
+
+    const sprite = fxSprite(textureKind, 44);
+
+    const key = originCode
+      ? keyboard.resolve(originCode)
+      : null;
+
+    if (key) {
+      keyboard.keyTop(key, sprite.position);
+    } else {
+      // A clipboard change does not necessarily
+      // originate from the keyboard.
+      cat.head.getWorldPosition(sprite.position);
+      sprite.position.add(V(0.45, 0.05, 0.1));
+    }
+
+    sprite.scale.setScalar(0.01);
+
+    S.clip = {
+      sprite,
+      kind,
+      t0: t,
+      from: sprite.position.clone(),
+      pasteAt: -1,
+      landed: false
+    };
+
+    scene.add(sprite);
+
+    S.busyUntil = Math.max(
+      S.busyUntil, t + 0.6
+    );
+
+    wake(t);
+  }
+
+  function clipboardPaste() {
+    if (opts.privacy) return;
+
+    const t = now();
+
+    if (S.clip && S.clip.pasteAt >= 0) {
+      return;
+    }
+
+    // A paste request can occur even if the previous
+    // copy was not observed by KeyCat.
+    if (!S.clip) {
+      clipboardCopy('other');
+
+      if (!S.clip) return;
+
+      cat.head.getWorldPosition(
+        S.clip.sprite.position
+      );
+
+      S.clip.sprite.position.add(
+        V(0.62, 0.42, 0.1)
+      );
+
+      S.clip.sprite.scale.setScalar(0.24);
+    }
+
+    const key = keyboard.resolve('KeyV');
+
+    if (!key) {
+      clearClipboardSprite();
+      return;
+    }
+
+    S.clip.pasteAt = t;
+    S.clip.from = S.clip.sprite.position.clone();
+    S.clip.to = keyboard.keyTop(key, V());
+    S.clip.landed = false;
+
+    S.busyUntil = Math.max(
+      S.busyUntil, t + 0.6
+    );
+
+    wake(t);
   }
 
   const fxSprite = (kind, order) => {
@@ -422,9 +527,235 @@
   }
 
   // The label floats beside the striking arm, on its outer side, like the reference.
-  function popup(k, t, side, label = k.label) {
+
+  // Keep animated key labels fully inside the render viewport.
+  function keepPopupInsideViewport(sprite) {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+
+    if (width <= 0 || height <= 0) return;
+
+    camera.updateMatrixWorld();
+
+    const view = sprite.position.clone()
+      .applyMatrix4(camera.matrixWorldInverse);
+
+    const depth = -view.z;
+    if (depth <= 0) return;
+
+    const matrix = camera.projectionMatrix.elements;
+    const px = matrix[0];
+    const py = matrix[5];
+
+    const center = view.clone()
+      .applyMatrix4(camera.projectionMatrix);
+
+    const marginX = 16 / width;
+    const marginY = 16 / height;
+
+    // Keep popups inside the keyboard's projected right edge.
+    let rightLimit = 1 - marginX;
+    const keyboardCase = keyboard.hitMeshes[0];
+
+    if (keyboardCase && keyboard.group.visible) {
+      keyboard.group.updateMatrixWorld(true);
+
+      const geometry = keyboardCase.geometry;
+      if (!geometry.boundingBox) geometry.computeBoundingBox();
+
+      const box = geometry.boundingBox;
+      let boardRight = -Infinity;
+
+      for (const x of [box.min.x, box.max.x]) {
+        for (const y of [box.min.y, box.max.y]) {
+          for (const z of [box.min.z, box.max.z]) {
+            const point = new THREE.Vector3(x, y, z)
+              .applyMatrix4(keyboardCase.matrixWorld)
+              .project(camera);
+
+            boardRight = Math.max(boardRight, point.x);
+          }
+        }
+      }
+
+      if (Number.isFinite(boardRight) &&
+          boardRight > -1 + 2 * marginX) {
+        rightLimit = Math.min(
+          rightLimit, boardRight - marginX
+        );
+      }
+    }
+
+    let halfX = Math.abs(px * sprite.scale.x / (2 * depth));
+    let halfY = Math.abs(py * sprite.scale.y / (2 * depth));
+
+    // Preserve the original size unless the viewport is too small.
+    const fit = Math.min(
+      1,
+      ((rightLimit + 1 - marginX) / 2) / Math.max(halfX, 0.000001),
+      (1 - marginY) / Math.max(halfY, 0.000001)
+    );
+
+    if (fit < 1) {
+      sprite.scale.x *= fit;
+      sprite.scale.y *= fit;
+      halfX *= fit;
+      halfY *= fit;
+    }
+
+    const targetX = clamp(
+      center.x,
+      -1 + marginX + halfX,
+       rightLimit - halfX
+    );
+
+    const targetY = clamp(
+      center.y,
+      -1 + marginY + halfY,
+       1 - marginY - halfY
+    );
+
+    view.x += (targetX - center.x) * depth / px;
+    view.y += (targetY - center.y) * depth / py;
+
+    sprite.position.copy(
+      view.applyMatrix4(camera.matrixWorld)
+    );
+  }
+
+
+  // Keep simultaneous key labels separated in screen space.
+  function layoutKeyPopups() {
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    const margin = 8;
+    const gap = 5;
+    const occupied = [];
+
+    const q = camera.getWorldQuaternion(
+      new THREE.Quaternion()
+    );
+
+    const right = V(1, 0, 0).applyQuaternion(q);
+    const up = V(0, 1, 0).applyQuaternion(q);
+
+    function project(v) {
+      const p = v.clone().project(camera);
+      return {
+        x: (p.x + 1) * width / 2,
+        y: (1 - p.y) * height / 2,
+        z: p.z
+      };
+    }
+
+    function overlaps(a, b) {
+      return (
+        Math.abs(a.x - b.x) <
+          a.hw + b.hw + gap &&
+        Math.abs(a.y - b.y) <
+          a.hh + b.hh + gap
+      );
+    }
+
+    const items = popups.filter(p =>
+      p.key &&
+      p.sprite.visible &&
+      p.sprite.material.opacity > 0.05
+    );
+
+    for (const p of items) {
+      const sprite = p.sprite;
+      const center = project(sprite.position);
+
+      const edgeX = project(
+        sprite.position.clone().addScaledVector(
+          right, sprite.scale.x / 2
+        )
+      );
+
+      const edgeY = project(
+        sprite.position.clone().addScaledVector(
+          up, sprite.scale.y / 2
+        )
+      );
+
+      const hw = Math.max(1,
+        Math.abs(edgeX.x - center.x)
+      );
+
+      const hh = Math.max(1,
+        Math.abs(edgeY.y - center.y)
+      );
+
+      const base = {
+        x: center.x,
+        y: center.y,
+        hw, hh
+      };
+
+      let chosen = base;
+
+      if (occupied.some(o => overlaps(base, o))) {
+        const xs = [base.x];
+        const ys = [base.y];
+
+        for (const o of occupied) {
+          xs.push(o.x - o.hw - hw - gap);
+          ys.push(o.y - o.hh - hh - gap);
+          ys.push(o.y + o.hh + hh + gap);
+        }
+
+        let best = Infinity;
+
+        for (const x of xs) {
+          for (const y of ys) {
+            const candidate = { x, y, hw, hh };
+
+            // Never move farther toward the right boundary.
+            if (x > base.x + 0.1) continue;
+
+            if (x - hw < margin ||
+                x + hw > width - margin ||
+                y - hh < margin ||
+                y + hh > height - margin) {
+              continue;
+            }
+
+            if (occupied.some(o =>
+              overlaps(candidate, o))) {
+              continue;
+            }
+
+            // Prefer a horizontal arrangement.
+            const score =
+              Math.abs(x - base.x) +
+              Math.abs(y - base.y) * 1.8 +
+              (y > base.y ? 8 : 0);
+
+            if (score < best) {
+              best = score;
+              chosen = candidate;
+            }
+          }
+        }
+      }
+
+      if (chosen.x !== base.x ||
+          chosen.y !== base.y) {
+        sprite.position.set(
+          chosen.x / width * 2 - 1,
+          1 - chosen.y / height * 2,
+          center.z
+        ).unproject(camera);
+      }
+
+      occupied.push(chosen);
+    }
+  }
+
+  function popup(k, t, side, label = k.label, symbol = null) {
     for (let i = popups.length - 1; i >= 0; i--) if (popups[i].key === k) { scene.remove(popups[i].sprite); popups.splice(i, 1); }
-    const { tex, aspect } = K.labelTexture(label);
+    const { tex, aspect } = K.labelTexture(symbol?.fallback || label, 'cap', symbol);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
     sprite.renderOrder = 40;
     keyboard.keyTop(k, sprite.position).add(V(side * 0.3, 0.2, -0.1));
@@ -585,7 +916,13 @@
       [target, hz] = pose;
     } else if (name === 'L' && mousing(t)) {
       // Holding the mouse the paw sticks to it, so this spring is stiff.
-      target = mouseProp.top(tmp);
+      target = S.pointerDevice === 'trackpad' && K.trackpadProp
+        ? K.trackpadProp.top(tmp)
+        : mouseProp.top(tmp);
+
+      if (S.pointerDevice === 'trackpad' && S.mouseDown) {
+        target.y -= 0.012;
+      }
       hz = t - S.lastMouse < 0.05 || S.mouseDown ? 9 : 6;
       damping = 0.9;
     } else if (k && t - paw.t0 < 0.45) {
@@ -826,7 +1163,11 @@
     if (S.petting) { life.add('petSec', dt); life.addBond(dt / 10); }
 
     keyboard.update(dt);
-    mouseProp.update(dt, S.mouseDown);
+    mouseProp.update(dt, S.mouseDown && S.pointerDevice !== 'trackpad');
+
+    if (K.trackpadProp && t - S.lastMouse > 0.15) {
+      K.trackpadProp.offset.multiplyScalar(Math.exp(-dt * 4));
+    }
     updateCup(t, dt);
     updatePaw('L', paws.L, t, dt);
     updatePaw('R', paws.R, t, dt);
@@ -1388,9 +1729,12 @@
       const h = 0.27 * pop;
       p.sprite.scale.set(h * p.sprite.userData.aspect, h, 1);
       p.sprite.position.copy(p.sprite.userData.base).add(V(0, 0.22 + 0.14 * smooth(0, 0.25, age), 0));
+      keepPopupInsideViewport(p.sprite);
       p.sprite.material.opacity = fade;
       if (fade <= 0) { scene.remove(p.sprite); popups.splice(i, 1); }
     }
+
+    layoutKeyPopups();
 
     // The copied card floats up over the head and waits there; pasting drops it onto the key.
     if (S.clip) {
@@ -1401,14 +1745,14 @@
         c.sprite.position.y += Math.sin(t * 2.5) * 0.02 * smooth(0.5, 0.8, age);
         c.sprite.scale.setScalar(0.24 * smooth(0, 0.15, age));
         c.sprite.material.opacity = 1 - smooth(12, 13, age);
-        if (age > 13) { scene.remove(c.sprite); S.clip = null; }
+        if (age > 13) { clearClipboardSprite(); }
       } else {
         const u = (t - c.pasteAt) / 0.35;
         c.sprite.position.lerpVectors(c.from, c.to, smooth(0, 1, u));
         c.sprite.position.y += Math.sin(clamp(u, 0, 1) * Math.PI) * 0.2;
         c.sprite.material.opacity = 1 - smooth(0.9, 1.4, u);
         if (u > 1 && !c.landed) { c.landed = true; effect('check', c.to.clone().add(V(0, 0.2, 0)), 0.6, 0.14, V(0, 0.25, 0), 44); }
-        if (u > 1.4) { scene.remove(c.sprite); S.clip = null; }
+        if (u > 1.4) { clearClipboardSprite(); }
       }
       S.busyUntil = Math.max(S.busyUntil, t + 0.5);
     }
@@ -1558,16 +1902,155 @@
     knead: t => { wake(t); window.cat.pet(true, 180); S.petStart = t - TUNING.purrAfter - 1; setTimeout(() => window.cat.pet(false), 5000); },
   };
 
+  const mousePopupKey = { down: false };
+
+
+  // Persistent scrolling indicator.
+  let stableScrollPopup = null;
+  let stableScrollKind = null;
+
+  function showMousePopup(kind, label, symbol) {
+    const isScroll =
+      /^(?:Pad)?Scroll(?:Up|Down|Left|Right)$/.test(kind);
+
+    if (!isScroll || opts.privacy || opts.role === 'keys') {
+      stableScrollPopup = null;
+      stableScrollKind = null;
+      return createMousePopup(kind, label, symbol);
+    }
+
+    const t = now();
+
+    const active =
+      stableScrollPopup &&
+      popups.includes(stableScrollPopup);
+
+    // Same direction: extend its lifetime only.
+    // Never recreate the sprite or restart the animation.
+    if (active && stableScrollKind === kind) {
+      stableScrollPopup.upAt = t;
+
+      S.pointerDevice = kind.startsWith('Pad')
+        ? 'trackpad' : 'mouse';
+
+      S.lastMouse = t;
+      S.lastInput = t;
+      S.busyUntil = Math.max(S.busyUntil, t + 0.7);
+
+      return;
+    }
+
+    // Preserve animation age when changing direction
+    // on the same physical device.
+    const sameDevice =
+      active &&
+      stableScrollKind.startsWith('Pad') ===
+        kind.startsWith('Pad');
+
+    const previousStart = sameDevice
+      ? stableScrollPopup.t0 : null;
+
+    const existing = new Set(popups);
+
+    createMousePopup(kind, label, symbol);
+
+    const fresh = popups.find(p => !existing.has(p));
+
+    stableScrollPopup = fresh || null;
+    stableScrollKind = fresh ? kind : null;
+
+    if (fresh) {
+      fresh.upAt = t;
+
+      if (previousStart !== null) {
+        fresh.t0 = previousStart;
+        fresh.sprite.material.opacity = 1;
+      }
+    }
+  }
+
+  function createMousePopup(kind, label, symbol) {
+    const isPad = kind.startsWith('Pad');
+    S.pointerDevice = isPad ? 'trackpad' : 'mouse';
+    if (opts.role === 'keys') return;
+
+    const t = now();
+    S.lastMouse = t;
+    wake(t);
+
+    if (!isPad && !kind.startsWith('Scroll') && !S.mouseDown) {
+      mouseProp.click();
+    }
+
+    if (opts.privacy) return;
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+      if (popups[i].key === mousePopupKey) {
+        scene.remove(popups[i].sprite);
+        popups[i].sprite.material.dispose();
+        popups.splice(i, 1);
+      }
+    }
+
+    const { tex, aspect } = K.labelTexture(
+      symbol?.fallback || label, 'cap', symbol
+    );
+
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: tex,
+        depthTest: false,
+        transparent: true
+      })
+    );
+
+    sprite.renderOrder = 40;
+
+    const device = isPad && K.trackpadProp
+      ? K.trackpadProp : mouseProp;
+    device.group.getWorldPosition(sprite.position);
+    sprite.position.add(V(0.15, 0.25, 0));
+
+    sprite.userData.base = sprite.position.clone();
+    sprite.userData.aspect = aspect;
+
+    scene.add(sprite);
+
+    popups.push({
+      key: mousePopupKey,
+      sprite,
+      t0: t,
+      upAt: t
+    });
+
+    S.busyUntil = Math.max(S.busyUntil, t + 1);
+  }
+
   window.cat = {
-    key(code, down) { key(code, down); },
+    clipboardCopy(kind) { clipboardCopy(kind); },
+    clipboardPaste() { clipboardPaste(); },
+    clipboardClear() { clearClipboardSprite(); },
+    pointerDevice(source) {
+      S.pointerDevice = source === 'trackpad' ? 'trackpad' : 'mouse';
+    },
+    mousePopup(kind, label, symbol = null) {
+      showMousePopup(kind, label, symbol);
+    },
+    key(code, down, symbol = null) { key(code, down, symbol); },
     mouseMove(dx, dy) {
       const t = now();
       if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
       S.lastMouse = t;
       // Distance travelled, for the pointer speed that makes the cat curious.
       S.moves.push([t, Math.hypot(dx, dy)]);
-      mouseProp.kick.x = clamp(mouseProp.kick.x + dx * 0.004, -0.16, 0.16);
+      if (S.pointerDevice === 'trackpad' && K.trackpadProp) {
+        const offset = K.trackpadProp.offset;
+        offset.x = clamp(offset.x + dx * 0.002, -0.18, 0.18);
+        offset.z = clamp(offset.z + dy * 0.002, -0.13, 0.13);
+      } else {
+        mouseProp.kick.x = clamp(mouseProp.kick.x + dx * 0.004, -0.16, 0.16);
       mouseProp.kick.z = clamp(mouseProp.kick.z + dy * 0.004, -0.12, 0.12);
+      }
       noteInput('mouse');
       wake(t);
     },
@@ -1575,7 +2058,9 @@
       const t = now();
       S.mouseDown = down && opts.role !== 'keys';
       S.lastMouse = t;
-      if (S.mouseDown) mouseProp.click();
+      if (S.mouseDown && S.pointerDevice !== 'trackpad') {
+        mouseProp.click();
+      }
       if (down) noteInput('mouse');
       wake(t);
     },
@@ -1608,6 +2093,7 @@
     options(o) {
       const wasPomo = opts.pomodoro;
       Object.assign(opts, o);
+      if (opts.privacy) clearClipboardSprite();
       // `tune` holds only the settings that differ from the defaults, so start from those.
       if (o.tune) {
         for (const g of TUNING_SCHEMA) for (const it of g.items) TUNING[it.key] = it.key in o.tune ? o.tune[it.key] : it.def;
@@ -1632,6 +2118,8 @@
     },
     // Asks for the memory to be saved now (the 今日小结 window wants it fresh).
     saveMemory() { life.tick(true); },
+    archiveMemory() { life.tick(true); return life.mem; },
+    restoreArchiveMemory(saved) { return life.mergeArchive(saved); },
     // A transparent PNG of the cat as it is right now, for the 今日小结 card.
     portrait() {
       renderer.render(scene, camera);

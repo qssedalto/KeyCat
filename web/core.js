@@ -59,7 +59,7 @@ const K = {};
   // `?crop=x,y,w,h` (frame px) magnifies any part of the frame, for close-up checks.
   const crop = params.get('crop') && params.get('crop').split(',').map(Number);
   const CROP = crop ? { x: crop[0], y: crop[1], w: crop[2], h: crop[3] }
-    : params.has('full') ? { x: 0, y: 0, w: FRAME.w, h: FRAME.h } : { x: 95, y: 34, w: 360, h: 368 };
+    : params.has('full') ? { x: 0, y: 0, w: FRAME.w, h: FRAME.h } : { x: 47, y: 34, w: 408, h: 368 };
   const [FOV, ELEV, DIST] = (params.get('cam') || '16,28,15.65').split(',').map(Number);
   const ANCHOR = V(0.28, 0.1, 1.0), AIM = { x: 294, y: 355 };
   const scene = new THREE.Scene();
@@ -199,25 +199,46 @@ const K = {};
 
   // Text on a rounded white keycap, used for the floating key labels and the sleep "Z".
   const labelCache = new Map();
-  K.labelTexture = (text, style = 'cap') => {
-    const key = style + ':' + text;
+  K.labelTexture = (text, style = 'cap', symbol = null) => {
+    const key = style + ':' + text + (symbol?.image ? ':sf' : '');
     if (labelCache.has(key)) return labelCache.get(key);
     const c = document.createElement('canvas');
-    const wide = text.length > 1;
+    const wide = !symbol?.image && text.length > 1;
     c.width = wide ? 256 : 128; c.height = 128;
     const g = c.getContext('2d');
     if (style === 'cap') {
-      const w = c.width - 16, h = 96, x = 8, y = 8, r = 26;
+      const w = c.width - 16, h = 96, x = 8, y = 8, r = 40;
       g.fillStyle = 'rgba(40,40,40,0.55)';
-      roundRect(g, x, y + 12, w, h, r); g.fill();
+      roundRect(g, x, y + 8, w, h, r); g.fill();
       g.fillStyle = '#fbfaf3';
       roundRect(g, x, y, w, h, r); g.fill();
-      g.lineWidth = 5; g.strokeStyle = '#2a2a2a';
+      g.lineWidth = 3; g.strokeStyle = '#2a2a2a';
       roundRect(g, x, y, w, h, r); g.stroke();
       g.fillStyle = '#1b1b1b';
       g.font = `bold ${wide ? 46 : 62}px -apple-system, "Helvetica Neue", Arial, sans-serif`;
       g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillText(text, c.width / 2, y + h / 2 + 3);
+      if (symbol?.image) {
+        const img = new Image();
+        img.onload = () => {
+          const mask = document.createElement('canvas');
+          mask.width = mask.height = 80;
+          const ctx = mask.getContext('2d');
+          ctx.drawImage(img, 0, 0, 80, 80);
+          ctx.globalCompositeOperation = 'source-in';
+          ctx.fillStyle = '#1b1b1b';
+          ctx.fillRect(0, 0, 80, 80);
+          g.drawImage(mask, c.width / 2 - 38, y + h / 2 - 38, 76, 76);
+          tex.needsUpdate = true;
+        };
+        img.onerror = () => {
+          g.font = 'bold 22px -apple-system, sans-serif';
+          g.fillText(text, c.width / 2, y + h / 2);
+          tex.needsUpdate = true;
+        };
+        img.src = symbol.image;
+      } else {
+        g.fillText(text, c.width / 2, y + h / 2 + 3);
+      }
     } else {
       g.font = 'bold 84px "Chalkboard SE", "Comic Sans MS", -apple-system, sans-serif';
       g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -284,6 +305,62 @@ const K = {};
       g.strokeStyle = '#fbfaf3'; g.lineWidth = 8; g.stroke();
       g.beginPath(); g.ellipse(52, 86, 7, 12, 0.3, 0, Math.PI * 2);
       g.fillStyle = '#e4f5fd'; g.fill();
+
+    } else if (kind === 'clipFolder') {
+      g.beginPath();
+      g.moveTo(12, 37);
+      g.lineTo(12, 23);
+      g.quadraticCurveTo(12, 16, 21, 16);
+      g.lineTo(53, 16);
+      g.lineTo(65, 29);
+      g.lineTo(106, 29);
+      g.quadraticCurveTo(116, 29, 116, 40);
+      g.lineTo(116, 99);
+      g.quadraticCurveTo(116, 111, 104, 111);
+      g.lineTo(24, 111);
+      g.quadraticCurveTo(12, 111, 12, 99);
+      g.closePath();
+
+      g.fillStyle = '#8fc2e4';
+      g.fill();
+      g.strokeStyle = '#1d1d1b';
+      g.lineWidth = 7;
+      g.stroke();
+
+      roundRect(g, 12, 45, 104, 66, 10);
+      g.fillStyle = '#acd8f0';
+      g.fill();
+      g.strokeStyle = '#1d1d1b';
+      g.lineWidth = 6;
+      g.stroke();
+
+    } else if (kind === 'clipImage') {
+      roundRect(g, 10, 15, 108, 98, 12);
+      g.fillStyle = '#fbfaf3';
+      g.fill();
+      g.strokeStyle = '#1d1d1b';
+      g.lineWidth = 7;
+      g.stroke();
+
+      roundRect(g, 22, 27, 84, 67, 6);
+      g.fillStyle = '#b6ddef';
+      g.fill();
+
+      g.beginPath();
+      g.arc(84, 43, 10, 0, Math.PI * 2);
+      g.fillStyle = '#f4c65f';
+      g.fill();
+
+      g.beginPath();
+      g.moveTo(22, 94);
+      g.lineTo(49, 52);
+      g.lineTo(70, 81);
+      g.lineTo(84, 65);
+      g.lineTo(106, 94);
+      g.closePath();
+      g.fillStyle = '#8ab894';
+      g.fill();
+
     } else if (kind === 'card') {
       g.fillStyle = '#fbfaf3';
       roundRect(g, 22, 14, 84, 100, 12); g.fill();

@@ -1,0 +1,443 @@
+import Cocoa
+
+@MainActor
+final class KeyCatInputCollector {
+
+    private let store: KeyCatStatisticsStore
+
+    private var lastMouseScroll: TimeInterval = -100
+    private var lastButton: [String: TimeInterval] = [:]
+    private var lastGesture: [String: TimeInterval] = [:]
+
+    private var fingers = 0
+    private var maximumFingers = 0
+    private var sessionGestures = Set<String>()
+
+    init(store: KeyCatStatisticsStore) {
+        self.store = store
+    }
+
+    private var now: TimeInterval {
+        ProcessInfo.processInfo.systemUptime
+    }
+
+    func resetSessions() {
+        fingers = 0
+        maximumFingers = 0
+        sessionGestures.removeAll()
+        lastMouseScroll = -100
+        lastButton.removeAll()
+        lastGesture.removeAll()
+    }
+
+    // Only functional keys receive individual names.
+    private let functionalKeys: [Int: String] = [
+        36: "Return",
+        48: "Tab",
+        49: "Space",
+        51: "Backspace",
+        53: "Escape",
+        76: "Keypad Enter",
+        115: "Home",
+        116: "Page Up",
+        117: "Forward Delete",
+        119: "End",
+        121: "Page Down",
+        123: "Left",
+        124: "Right",
+        125: "Down",
+        126: "Up"
+    ]
+
+    private let specialCodes: Set<Int> = [
+        57, 122, 120, 99, 118, 96, 97,
+        98, 100, 101, 109, 103, 111
+    ]
+
+
+    // macOS virtual key codes: physical key labels.
+    // Only used for combinations, never ordinary typed text.
+    private let shortcutKeyNames: [Int: String] = [
+        // Letters A-Z
+        0: "A", 11: "B", 8: "C",
+        2: "D", 14: "E", 3: "F",
+        5: "G", 4: "H", 34: "I",
+        38: "J", 40: "K", 37: "L",
+        46: "M", 45: "N", 31: "O",
+        35: "P", 12: "Q", 15: "R",
+        1: "S", 17: "T", 32: "U",
+        9: "V", 13: "W", 7: "X",
+        16: "Y", 6: "Z",
+
+        // Number row
+        29: "0", 18: "1", 19: "2",
+        20: "3", 21: "4", 23: "5",
+        22: "6", 26: "7", 28: "8",
+        25: "9",
+
+        // Punctuation
+        24: "=", 27: "-",
+        30: "]", 33: "[",
+        39: "'", 41: ";",
+        42: "\\", 43: ",",
+        44: "/", 47: ".",
+        50: "`", 10: "§",
+
+        // Function keys
+        122: "F1", 120: "F2",
+        99: "F3", 118: "F4",
+        96: "F5", 97: "F6",
+        98: "F7", 100: "F8",
+        101: "F9", 109: "F10",
+        103: "F11", 111: "F12",
+        105: "F13", 107: "F14",
+        113: "F15", 106: "F16",
+        64: "F17", 79: "F18",
+        80: "F19", 90: "F20",
+
+        // Navigation and editing
+        36: "Return",
+        48: "Tab",
+        49: "Space",
+        51: "Backspace",
+        53: "Escape",
+        57: "CapsLock",
+        114: "Help",
+        115: "Home",
+        116: "Page Up",
+        117: "Forward Delete",
+        119: "End",
+        121: "Page Down",
+        123: "Left",
+        124: "Right",
+        125: "Down",
+        126: "Up",
+
+        // Numeric keypad
+        65: "Keypad .",
+        67: "Keypad *",
+        69: "Keypad +",
+        71: "Keypad Clear",
+        75: "Keypad /",
+        76: "Keypad Enter",
+        78: "Keypad -",
+        81: "Keypad =",
+        82: "Keypad 0",
+        83: "Keypad 1",
+        84: "Keypad 2",
+        85: "Keypad 3",
+        86: "Keypad 4",
+        87: "Keypad 5",
+        88: "Keypad 6",
+        89: "Keypad 7",
+        91: "Keypad 8",
+        92: "Keypad 9",
+
+        // International keyboard keys
+        93: "Yen",
+        94: "Underscore",
+        95: "Keypad Comma",
+        102: "Eisu",
+        104: "Kana"
+    ]
+
+    func keyDown(
+        _ code: Int,
+        event: CGEvent,
+        fnHeld: Bool
+    ) {
+        // Quartz event timestamp is uptime-based. Estimate its wall-clock instant.
+        let observed = Date().timeIntervalSince1970
+        let elapsed = ProcessInfo.processInfo.systemUptime - Double(event.timestamp) / 1_000_000_000
+        let timeMS = Int64((observed - ((0...10).contains(elapsed) ? elapsed : 0)) * 1000)
+        let repeated = event.getIntegerValueField(
+            .keyboardEventAutorepeat
+        ) != 0
+
+        if repeated {
+            store.record(
+                "key_repeat",
+                functionalKeys[code] ?? "Other",
+                "quartz", timeMS: timeMS
+            )
+            return
+        }
+
+        // Preserve the existing special-key duplicate filter.
+        if !specialCodes.contains(code) {
+            store.record(
+                "keyboard",
+                functionalKeys[code] ?? "Ordinary key",
+                "quartz", timeMS: timeMS
+            )
+        }
+
+        let flags = event.flags
+
+        let command = flags.contains(.maskCommand)
+        let control = flags.contains(.maskControl)
+        let option = flags.contains(.maskAlternate)
+        let shift = flags.contains(.maskShift)
+
+        // Functional keys may carry a secondary-Fn flag
+        // even when Fn is not physically held.
+        let functionLike =
+            specialCodes.contains(code) ||
+            functionalKeys[code] != nil ||
+            [64, 79, 80, 90, 105, 106, 107, 113]
+                .contains(code)
+
+        let fn = fnHeld ||
+            (!functionLike &&
+             flags.contains(.maskSecondaryFn))
+
+        var modifiers: [String] = []
+
+        if command { modifiers.append("Cmd") }
+        if control { modifiers.append("Ctrl") }
+        if option { modifiers.append("Opt") }
+        if shift { modifiers.append("Shift") }
+        if fn { modifiers.append("Fn") }
+
+        // Shift with ordinary letters/numbers is normally
+        // text entry, rather than a functional shortcut.
+        let shiftFunctional =
+            shift &&
+            (functionalKeys[code] != nil ||
+             specialCodes.contains(code) ||
+             functionLike)
+
+        guard command || control || option ||
+              fn || shiftFunctional
+        else { return }
+
+        // The full physical-key mapping replaces the whitelist.
+        let key = shortcutKeyNames[code] ??
+                  "Keycode \(code)"
+
+        let name = modifiers.joined(separator: "+") +
+                   "+" + key
+
+        store.record(
+            "shortcut",
+            name,
+            "quartz", timeMS: timeMS
+        )
+    }
+
+    func modifier(_ code: Int) {
+        let names: [Int: String] = [
+            54: "Right Command",
+            55: "Left Command",
+            56: "Left Shift",
+            58: "Left Option",
+            59: "Left Control",
+            60: "Right Shift",
+            61: "Right Option",
+            62: "Right Control",
+            63: "Fn"
+        ]
+
+        if let name = names[code] {
+            store.record("modifier", name, "quartz")
+        }
+    }
+
+    func special(_ name: String) {
+        let allowed = Set(
+            (1...12).map { "F\($0)" }
+            + ["CapsLock", "ScreenLock"]
+        )
+
+        guard allowed.contains(name) else { return }
+
+        store.record("keyboard", name, "special")
+    }
+
+    func rawContacts(_ count: Int) {
+        if fingers == 0 && count > 0 {
+            maximumFingers = count
+            sessionGestures.removeAll()
+        }
+
+        maximumFingers = max(maximumFingers, count)
+
+        if count == 0 && fingers > 0 {
+            if maximumFingers == 1 {
+                store.record(
+                    "trackpad_contact",
+                    "Single finger session",
+                    "trackpad"
+                )
+            }
+
+            maximumFingers = 0
+            sessionGestures.removeAll()
+        }
+
+        fingers = count
+    }
+
+    private func padGesture(_ name: String) {
+        if fingers > 0 {
+            guard sessionGestures.insert(name).inserted
+            else { return }
+
+        } else {
+            // Fallback when the raw contact stream is absent.
+            guard now - (lastGesture[name] ?? -100) > 0.35
+            else {
+                lastGesture[name] = now
+                return
+            }
+        }
+
+        lastGesture[name] = now
+
+        store.record(
+            "trackpad_gesture", name, "trackpad"
+        )
+    }
+
+    func popup(_ kind: String) {
+        let mouseButtons: [String: String] = [
+            "MouseLeft": "Left button",
+            "MouseRight": "Right button",
+            "MouseMiddle": "Middle button",
+            "MouseForward": "Forward",
+            "MouseBack": "Back",
+            "MouseThumb": "Thumb button",
+            "MouseTop": "Top button"
+        ]
+
+        if let name = mouseButtons[kind] {
+            guard now - (lastButton[kind] ?? -100)
+                    > 0.06 else { return }
+
+            lastButton[kind] = now
+            store.record("mouse_click", name, "mouse")
+            return
+        }
+
+        if kind.hasPrefix("Scroll") {
+            let previous = lastMouseScroll
+            lastMouseScroll = now
+
+            guard now - previous > 0.35 else {
+                return
+            }
+
+            let horizontal =
+                kind.hasSuffix("Left") ||
+                kind.hasSuffix("Right")
+
+            store.record(
+                "mouse_scroll",
+                horizontal ? "Horizontal" : "Vertical",
+                "mouse"
+            )
+            return
+        }
+
+        if kind == "PadTap" || kind == "PadRight" {
+            guard now - (lastButton[kind] ?? -100)
+                    > 0.06 else { return }
+
+            lastButton[kind] = now
+
+            store.record(
+                "trackpad_click",
+                kind == "PadRight"
+                    ? "Secondary click" : "Tap",
+                "trackpad"
+            )
+            return
+        }
+
+        if kind.hasPrefix("PadScroll") ||
+           kind == "PadHorizontal" ||
+           kind == "PadVertical" {
+            padGesture("Two-finger scroll")
+
+        } else if kind.hasPrefix("PadZoom") {
+            padGesture("Pinch")
+
+        } else if kind.hasPrefix("PadRotate") {
+            padGesture("Rotate")
+
+        } else if kind == "PadSmartZoom" {
+            padGesture("Smart zoom")
+
+        } else if kind.hasPrefix("Pad3Swipe") {
+            padGesture("Three-finger swipe")
+
+        } else if kind.hasPrefix("Pad4Swipe") {
+            padGesture("Four-finger swipe")
+
+        } else if kind.hasPrefix("Pad5Swipe") {
+            padGesture("Five-finger swipe")
+
+        } else if kind.hasPrefix("PadSwipe") {
+            padGesture("Swipe")
+        }
+    }
+
+    func clipboard(_ kind: String) {
+        if kind == "paste" {
+            store.record(
+                "clipboard_paste",
+                "Paste request",
+                "clipboard"
+            )
+        } else {
+            store.record(
+                "clipboard_copy", kind, "clipboard"
+            )
+        }
+    }
+}
+
+extension AppDelegate {
+
+    func statisticsKeyDown(
+        _ code: Int, event: CGEvent
+    ) {
+        guard statusReports, !privacy else { return }
+        inputCollector.keyDown(
+            code,
+            event: event,
+            fnHeld: heldModifiers.contains(63)
+        )
+    }
+
+    func statisticsModifier(_ code: Int) {
+        guard statusReports, !privacy else { return }
+        inputCollector.modifier(code)
+    }
+
+    func statisticsSpecial(_ name: String) {
+        guard statusReports, !privacy else { return }
+        inputCollector.special(name)
+    }
+
+    func statisticsPopup(_ kind: String) {
+        guard statusReports, !privacy else { return }
+        inputCollector.popup(kind)
+    }
+
+    func statisticsContacts(_ count: Int) {
+        guard statusReports else { return }
+
+        if privacy {
+            inputCollector.resetSessions()
+            return
+        }
+
+        inputCollector.rawContacts(count)
+    }
+
+    func statisticsClipboard(_ kind: String) {
+        guard statusReports, !privacy else { return }
+        inputCollector.clipboard(kind)
+    }
+}

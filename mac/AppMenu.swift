@@ -88,8 +88,10 @@ extension AppDelegate {
             menu.addItem(item("授权后重新启动") { $0.relaunch() })
             menu.addItem(.separator())
         }
-        menu.addItem(updateItem())
-        menu.addItem(.separator())
+        if updater.enabled {
+            menu.addItem(updateItem())
+            menu.addItem(.separator())
+        }
         menu.addItem(item("退出 KeyCat") { _ in NSApp.terminate(nil) })
     }
 
