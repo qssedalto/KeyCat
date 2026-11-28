@@ -81,7 +81,17 @@
     ctx.fillStyle=pressed?'#739b72':'#24272d'; ctx.fillRect(0,0,128,128);
     ctx.fillStyle='#f0f0ee'; ctx.font='600 79px sans-serif';
     ctx.textAlign='center'; ctx.textBaseline='middle';
-    ctx.fillText(mark,64,65,112);
+    // Face the lettering toward the cat, as requested in the on-device visual review.
+    // D-pad arrows keep pointing along their respective physical arms.
+    if (/^[ABXYC]$/.test(mark) || mark === '⌂') {
+      ctx.save();
+      ctx.translate(64,64);
+      ctx.rotate(Math.PI);
+      ctx.fillText(mark,0,1,112);
+      ctx.restore();
+    } else {
+      ctx.fillText(mark,64,65,112);
+    }
     const tex=new THREE.CanvasTexture(canvas);
     tex.minFilter=THREE.LinearMipmapLinearFilter;
     tex.magFilter=THREE.LinearFilter;
@@ -89,7 +99,7 @@
     return tex;
   }
   // Canvas top is local -Z (away from the player); right is local +X.
-  // The fixed 180° group rotation therefore turns every glyph toward the cat.
+  // Glyph-facing adjustment is handled in capTexture, independent of button placement.
   function capUV(geo,materialIndex,halfX,halfZ) {
     const p=geo.attributes.position, uv=geo.attributes.uv, idx=geo.index;
     const visited=new Set();
