@@ -270,6 +270,29 @@
   // or the key stays down and its label never fades.
   function releasePlayKey(pl) { pl.up.k.down = false; paws[pl.up.side].down = false; pl.up = null; }
   function endPlay() { if (S.play && S.play.up) releasePlayKey(S.play); S.play = null; }
+
+  let nudgeReleaseTimer = null;
+  // The controller owns the paws. Release visual keyboard state without touching
+  // native listeners, real input counters, or the physical Caps Lock state.
+  function clearDeskInputVisuals() {
+    if (nudgeReleaseTimer !== null) {
+      clearTimeout(nudgeReleaseTimer);
+      nudgeReleaseTimer = null;
+    }
+    endPlay();
+    keyboard.releaseAll();
+    for (const p of Object.values(paws)) {
+      p.key = null; p.down = false; p.t0 = -100;
+    }
+    Object.assign(tailTap, {key:null, t0:-100, down:false, landAt:-100, reach:0, from:0, hover:0.12});
+    for (const p of popups) {
+      scene.remove(p.sprite);
+      p.sprite.material.dispose();
+    }
+    popups.length = 0;
+    stableScrollPopup = null;
+    stableScrollKind = null;
+  }
   // Holding a paw up at you because you typed while it has the keyboard (see `key`).
   const STOP_HOLD = 1.1;
   function stopping(t) { return !!S.stop && t - S.stop.last < STOP_HOLD && S.lying && S.lieAt === 'board' && !S.lying.up; }
@@ -296,8 +319,9 @@
     const k = keyboard.resolve(code);
     if (!k) return;
     if (window.KeyCatNintendo?.showController) {
-      k.down = down;
-      for (const p of Object.values(paws)) if (p.key === k) p.down = false;
+      // Real keys are still counted above and by the native statistics collector.
+      // Never leave a hidden key in a visually pressed state.
+      k.down = false;
       return;
     }
     // Caps lock sends no key-up on the Mac (it is often the input source switch too); let it
@@ -789,6 +813,7 @@
   }
 
   function popup(k, t, side, label = k.label, symbol = null, code = null) {
+    if (window.KeyCatNintendo?.showController) return;
 
     if (
       k.code === 'CapsLock' &&
@@ -1508,6 +1533,7 @@
   // MARK: Scenes
 
   function startScene(kind, t, extra = {}) {
+    if (kind === 'nudge' && window.KeyCatNintendo?.showController) return;
     const dur = { push: 7.2, stretch: 2.4, nudge: 2.6, swat: 1 }[kind];
     S.scene = { kind, t0: t, dur, ...extra };
     if (kind === 'push') planPush(S.scene, t, freshPush());
@@ -1665,6 +1691,7 @@
   // The cat presses a key by itself, or pats the space bar with its tail, then looks at you: are
   // you going to pay it some attention?
   function updateNudge(sc, t) {
+    if (window.KeyCatNintendo?.showController) return;
     const age = t - sc.t0;
     if (!sc.pressed && age > 0.2) {
       sc.pressed = true;
@@ -1673,7 +1700,12 @@
         const k = keyboard.randomLetter();
         const paw = strike(k, mousing(t) || keyboard.leftHand(k.code) ? 'R' : 'L', t);
         if (!opts.privacy) popup(k, t, paw.side);
-        setTimeout(() => { k.down = false; if (paw.key === k) paw.down = false; }, 130);
+        if (nudgeReleaseTimer !== null) clearTimeout(nudgeReleaseTimer);
+        nudgeReleaseTimer = setTimeout(() => {
+          nudgeReleaseTimer = null;
+          k.down = false;
+          if (paw.key === k) paw.down = false;
+        }, 130);
       }
     }
     if (!sc.said && age > 0.8) { sc.said = true; say('喵?', 1.8); }
@@ -1696,15 +1728,18 @@
       controllerWasShown = controllerShown;
       keyboard.group.visible = !controllerShown && opts.role !== 'mouse';
       mouseProp.setVisible(!controllerShown && opts.role !== 'keys');
+      clearDeskInputVisuals();
+      S.keysQuietSince = t;
       if (controllerShown) {
         wake(t);
-        endPlay();
+        if (S.scene?.kind === 'nudge') endScene(t, true);
         S.lying = null;
         S.stretchUntil = 0;
         S.stop = null;
         P.lie.set(0); P.melt.set(0); P.doze.set(0);
-        for (const p of Object.values(paws)) { p.key = null; p.down = false; }
-        for (const p of popups) { p.sprite.visible = false; }
+      } else {
+        // Rebuild the persistent indicator from actual Caps Lock state only.
+        renderCapsLockState();
       }
     }
     if (K.nintendoProp) K.nintendoProp.update(dt, controllerShown);
@@ -1739,7 +1774,7 @@
     updateCup(t, dt);
     updatePaw('L', paws.L, t, dt);
     updatePaw('R', paws.R, t, dt);
-    updateTailTap(t, dt);
+    if (!controllerShown) updateTailTap(t, dt);
 
     // Excitement: how busy the last two seconds were.
     while (S.strokes.length && t - S.strokes[0] > 2) S.strokes.shift();
@@ -1943,7 +1978,7 @@
       S.busyUntil = Math.max(S.busyUntil, t + (S.act ? S.act.dur : 1) + 0.8);
     }
     // Only using the mouse for a long while, it comes looking for attention.
-    if (!sc && TUNING.needyAfter > 0 && !quiet && !S.asleep && !S.nag && opts.role !== 'mouse' && t - S.lastMouse < 5
+    if (!controllerShown && !sc && TUNING.needyAfter > 0 && !quiet && !S.asleep && !S.nag && opts.role !== 'mouse' && t - S.lastMouse < 5
       && t - S.keysQuietSince > TUNING.needyAfter * 60 && t > S.nextNudge) {
       S.nextNudge = t + TUNING.needyAfter * 60;
       S.keysQuietSince = t;
@@ -2003,7 +2038,7 @@
     if (sc && sc.kind === 'stretch') { hunch += 0.3 * scEnv; squash += 0.12 * scEnv; }
     // 敲键盘: settled on the keys and left alone a while, it has a go at typing itself, both paws
     // pattering on the keys, eyes squeezed shut with glee. Your typing stops it.
-    const hogging = !!(S.nag && S.lying && S.lying.landed && !S.lying.up && S.lieAt === 'board' && P.melt.x > 0.85);
+    const hogging = !controllerShown && !!(S.nag && S.lying && S.lying.landed && !S.lying.up && S.lieAt === 'board' && P.melt.x > 0.85);
     if (hogging && !S.play && t - S.lastUserKey > 6 && t - S.lying.landed > 8 && t > S.nextPlay) {
       S.play = { t0: t, dur: 2.6, next: t + 0.15, side: 'L', up: null };
       S.nextPlay = t + mix(14, 22, Math.random());
@@ -2318,7 +2353,7 @@
       p.sprite.material.opacity =
         fade * (p.capsPending ? 0.55 : 1);
 
-      if (fade <= 0) { scene.remove(p.sprite); popups.splice(i, 1); }
+      if (fade <= 0) { scene.remove(p.sprite); p.sprite.material.dispose(); popups.splice(i, 1); }
     }
 
     layoutKeyPopups();
@@ -2506,6 +2541,7 @@
   let stableScrollKind = null;
 
   function showMousePopup(kind, label, symbol) {
+    if (window.KeyCatNintendo?.showController) return;
     const isScroll =
       /^(?:Pad)?Scroll(?:Up|Down|Left|Right)$/.test(kind);
 
@@ -2655,6 +2691,7 @@
   function renderCapsLockState() {
 
     const wanted =
+      !window.KeyCatNintendo?.showController &&
       !opts.privacy &&
       opts.role !== 'mouse' &&
       (
