@@ -1,4 +1,5 @@
 import Cocoa
+import Carbon
 
 @MainActor
 final class KeyCatInputCollector {
@@ -141,36 +142,176 @@ final class KeyCatInputCollector {
         104: "Kana"
     ]
 
+
+    private let characterKeyCodes: Set<Int> = [
+        // Letters A-Z
+        0, 11, 8, 2, 14, 3, 5, 4, 34,
+        38, 40, 37, 46, 45, 31, 35, 12,
+        15, 1, 17, 32, 9, 13, 7, 16, 6,
+
+        // Number row
+        29, 18, 19, 20, 21, 23, 22, 26, 28, 25,
+
+        // Punctuation
+        24, 27, 30, 33, 39, 41, 42,
+        43, 44, 47, 50
+    ]
+
+    private let shiftedCharacters: [String: String] = [
+        "`": "~",
+        "1": "!",
+        "2": "@",
+        "3": "#",
+        "4": "$",
+        "5": "%",
+        "6": "^",
+        "7": "&",
+        "8": "*",
+        "9": "(",
+        "0": ")",
+        "-": "_",
+        "=": "+",
+        "[": "{",
+        "]": "}",
+        "\\": "|",
+        ";": ":",
+        "'": "\"",
+        ",": "<",
+        ".": ">",
+        "/": "?"
+    ]
+
+    private func physicalCharacter(
+        code: Int,
+        shift: Bool,
+        caps: Bool,
+        chinese: Bool
+    ) -> (category: String, name: String)? {
+
+        guard characterKeyCodes.contains(code),
+              let base = shortcutKeyNames[code]
+        else {
+            return nil
+        }
+
+        if base.count == 1,
+           base.range(of: "^[A-Z]$",
+                      options: .regularExpression) != nil {
+
+            let uppercase = shift != caps
+
+            return (
+                uppercase
+                    ? "char_daily_upper"
+                    : "char_daily_lower",
+                uppercase
+                    ? base.uppercased()
+                    : base.lowercased()
+            )
+        }
+
+        let englishValue = shift
+            ? shiftedCharacters[base] ?? base
+            : base
+
+        let value = KeyCatCharacterMode.convert(
+            englishValue,
+            chinese: chinese
+        )
+
+        if value.range(
+            of: "^[0-9]$",
+            options: .regularExpression
+        ) != nil {
+            return ("char_daily_digit", value)
+        }
+
+        return ("char_daily_symbol", value)
+    }
+
+    private func recordCharacterFrequency(
+        code: Int,
+        shift: Bool,
+        caps: Bool,
+        timeMS: Int64
+    ) {
+        // Do not collect character frequencies during
+        // macOS Secure Event Input.
+        guard !IsSecureEventInputEnabled()
+        else { return }
+
+        let chinese = KeyCatCharacterMode.isChinese()
+
+        guard let character = physicalCharacter(
+            code: code,
+            shift: shift,
+            caps: caps,
+            chinese: chinese
+        )
+        else { return }
+
+        let date = Date(
+            timeIntervalSince1970: Double(timeMS) / 1000
+        )
+
+        let day = Calendar.current.startOfDay(for: date)
+
+        let dayMS = Int64(
+            day.timeIntervalSince1970 * 1000
+        )
+
+        // Store daily frequencies, never a chronological
+        // sequence of translated characters.
+        record(
+            character.category,
+            character.name,
+            (shift
+                ? "character_daily_shift_"
+                : "character_daily_plain_") +
+                (chinese ? "zh" : "en"),
+            timeMS: dayMS
+        )
+    }
+
+    private func record(
+        _ category: String,
+        _ name: String,
+        _ source: String,
+        timeMS: Int64? = nil,
+        count: Int64 = 1
+    ) {
+
+        store.record(
+            category,
+            name,
+            source,
+            timeMS: timeMS,
+            count: count
+        )
+
+        KeyCatAppActivityMonitor.recordInput(
+            store: store,
+            category: category,
+            count: count
+        )
+    }
+
     func keyDown(
         _ code: Int,
         event: CGEvent,
         fnHeld: Bool
     ) {
-        // Quartz event timestamp is uptime-based. Estimate its wall-clock instant.
         let observed = Date().timeIntervalSince1970
-        let elapsed = ProcessInfo.processInfo.systemUptime - Double(event.timestamp) / 1_000_000_000
-        let timeMS = Int64((observed - ((0...10).contains(elapsed) ? elapsed : 0)) * 1000)
-        let repeated = event.getIntegerValueField(
-            .keyboardEventAutorepeat
-        ) != 0
 
-        if repeated {
-            store.record(
-                "key_repeat",
-                functionalKeys[code] ?? "Other",
-                "quartz", timeMS: timeMS
-            )
-            return
-        }
+        let elapsed =
+            ProcessInfo.processInfo.systemUptime -
+            Double(event.timestamp) / 1_000_000_000
 
-        // Preserve the existing special-key duplicate filter.
-        if !specialCodes.contains(code) {
-            store.record(
-                "keyboard",
-                functionalKeys[code] ?? "Ordinary key",
-                "quartz", timeMS: timeMS
-            )
-        }
+        let timeMS = Int64(
+            (observed -
+            ((0...10).contains(elapsed) ? elapsed : 0))
+            * 1000
+        )
 
         let flags = event.flags
 
@@ -178,9 +319,8 @@ final class KeyCatInputCollector {
         let control = flags.contains(.maskControl)
         let option = flags.contains(.maskAlternate)
         let shift = flags.contains(.maskShift)
+        let caps = flags.contains(.maskAlphaShift)
 
-        // Functional keys may carry a secondary-Fn flag
-        // even when Fn is not physically held.
         let functionLike =
             specialCodes.contains(code) ||
             functionalKeys[code] != nil ||
@@ -191,6 +331,67 @@ final class KeyCatInputCollector {
             (!functionLike &&
              flags.contains(.maskSecondaryFn))
 
+        let shiftFunctional =
+            shift && functionLike
+
+        let isShortcut =
+            command || control || option ||
+            fn || shiftFunctional
+
+        let repeated = event.getIntegerValueField(
+            .keyboardEventAutorepeat
+        ) != 0
+
+        if repeated {
+            record(
+                "key_repeat",
+                functionalKeys[code] ??
+                    "Character repeat",
+                "quartz",
+                timeMS: timeMS
+            )
+
+            return
+        }
+
+        // Preserve anonymous millisecond activity.
+        if !specialCodes.contains(code) {
+
+            let label: String
+
+            if let functional = functionalKeys[code] {
+                label = functional
+
+            } else if isShortcut {
+                label = "Shortcut base key"
+
+            } else if characterKeyCodes.contains(code) {
+                label = "Character key (anonymous)"
+
+            } else {
+                label = "Unclassified key"
+            }
+
+            record(
+                "keyboard",
+                label,
+                "quartz",
+                timeMS: timeMS
+            )
+        }
+
+        // Shift + character is typing, not a shortcut.
+        if !isShortcut {
+            recordCharacterFrequency(
+                code: code,
+                shift: shift,
+                caps: caps,
+                timeMS: timeMS
+            )
+
+            return
+        }
+
         var modifiers: [String] = []
 
         if command { modifiers.append("Cmd") }
@@ -199,29 +400,18 @@ final class KeyCatInputCollector {
         if shift { modifiers.append("Shift") }
         if fn { modifiers.append("Fn") }
 
-        // Shift with ordinary letters/numbers is normally
-        // text entry, rather than a functional shortcut.
-        let shiftFunctional =
-            shift &&
-            (functionalKeys[code] != nil ||
-             specialCodes.contains(code) ||
-             functionLike)
-
-        guard command || control || option ||
-              fn || shiftFunctional
-        else { return }
-
-        // The full physical-key mapping replaces the whitelist.
         let key = shortcutKeyNames[code] ??
-                  "Keycode \(code)"
+            "Keycode \(code)"
 
-        let name = modifiers.joined(separator: "+") +
-                   "+" + key
+        let name =
+            modifiers.joined(separator: "+") +
+            "+" + key
 
-        store.record(
+        record(
             "shortcut",
             name,
-            "quartz", timeMS: timeMS
+            "quartz",
+            timeMS: timeMS
         )
     }
 
@@ -239,7 +429,7 @@ final class KeyCatInputCollector {
         ]
 
         if let name = names[code] {
-            store.record("modifier", name, "quartz")
+            record("modifier", name, "quartz")
         }
     }
 
@@ -251,7 +441,7 @@ final class KeyCatInputCollector {
 
         guard allowed.contains(name) else { return }
 
-        store.record("keyboard", name, "special")
+        record("keyboard", name, "special")
     }
 
     func rawContacts(_ count: Int) {
@@ -264,7 +454,7 @@ final class KeyCatInputCollector {
 
         if count == 0 && fingers > 0 {
             if maximumFingers == 1 {
-                store.record(
+                record(
                     "trackpad_contact",
                     "Single finger session",
                     "trackpad"
@@ -294,7 +484,7 @@ final class KeyCatInputCollector {
 
         lastGesture[name] = now
 
-        store.record(
+        record(
             "trackpad_gesture", name, "trackpad"
         )
     }
@@ -315,7 +505,7 @@ final class KeyCatInputCollector {
                     > 0.06 else { return }
 
             lastButton[kind] = now
-            store.record("mouse_click", name, "mouse")
+            record("mouse_click", name, "mouse")
             return
         }
 
@@ -331,7 +521,7 @@ final class KeyCatInputCollector {
                 kind.hasSuffix("Left") ||
                 kind.hasSuffix("Right")
 
-            store.record(
+            record(
                 "mouse_scroll",
                 horizontal ? "Horizontal" : "Vertical",
                 "mouse"
@@ -345,7 +535,7 @@ final class KeyCatInputCollector {
 
             lastButton[kind] = now
 
-            store.record(
+            record(
                 "trackpad_click",
                 kind == "PadRight"
                     ? "Secondary click" : "Tap",
@@ -384,13 +574,13 @@ final class KeyCatInputCollector {
 
     func clipboard(_ kind: String) {
         if kind == "paste" {
-            store.record(
+            record(
                 "clipboard_paste",
                 "Paste request",
                 "clipboard"
             )
         } else {
-            store.record(
+            record(
                 "clipboard_copy", kind, "clipboard"
             )
         }
@@ -403,6 +593,11 @@ extension AppDelegate {
         _ code: Int, event: CGEvent
     ) {
         guard statusReports, !privacy else { return }
+        appActivityMonitor.noteQuitRequest(
+            code: code,
+            event: event
+        )
+
         inputCollector.keyDown(
             code,
             event: event,

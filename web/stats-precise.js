@@ -77,7 +77,7 @@ showMetrics=function(parent){
     tile.append(head,el('div',sum(s.cats).toLocaleString(),'metric-value'));
     grid.append(tile);
   }
-  node.append(grid,el('p','键盘、快捷键及映射事件可能重合；各类别独立计数。','trend-note'));parent.append(node);
+  node.append(grid,el('p','','trend-note'));parent.append(node);
 };
 const SVG_NS='http://www.w3.org/2000/svg';
 function sv(tag,attrs={},text){const n=document.createElementNS(SVG_NS,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,String(v));if(text!==undefined)n.textContent=text;return n;}
@@ -164,7 +164,7 @@ showTrend=function(parent){
 };
 function showRecentEvents(parent){
   const node=card('最近事件明细');
-  node.append(el('p','当前范围内最近 200 条记录；相同来源、分类及同一毫秒的事件可合并计数。','trend-note'));
+  node.append(el('p','','trend-note'));
   const scroll=el('div',undefined,'event-scroll');const header=el('div',undefined,'event-row header');for(const h of ['时间（本地）','分类','事件','次数'])header.append(el('span',h));scroll.append(header);
   for(const row of inputData.recent||[]){const item=el('div',undefined,'event-row');const tm=el('span',formatExactTime(row.time_ms,row.precision_ms));const label=el('span',displayInputName(row),'event-label');label.title=`${row.source} · 精度 ${row.precision_ms} ms`;item.append(tm,el('span',categoryLabels[row.category]||row.category),label,el('span',Number(row.count).toLocaleString()));scroll.append(item);}
   if(!(inputData.recent||[]).length)scroll.append(el('p','没有记录','hint'));

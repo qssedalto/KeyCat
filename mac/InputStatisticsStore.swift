@@ -159,10 +159,15 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
             ) WITHOUT ROWID;
             CREATE INDEX IF NOT EXISTS events_category_time ON input_events(category,time_ms);
             CREATE INDEX IF NOT EXISTS events_source_time ON input_events(source,time_ms);
-            CREATE VIEW IF NOT EXISTS statistics_records AS
+            DROP VIEW IF EXISTS statistics_records;
+            CREATE VIEW statistics_records AS
                 SELECT bucket_ms AS time_ms,category,name,source,count,60000 AS precision_ms,'legacy' AS origin FROM input_counts
                 UNION ALL
-                SELECT time_ms,category,name,source,count,1 AS precision_ms,origin FROM input_events;
+                SELECT time_ms,category,name,source,count,
+                    CASE WHEN category GLOB 'char_daily_*' THEN 86400000
+                         WHEN category GLOB 'physical_distance_*' OR category GLOB 'raw_distance_*' THEN 1000
+                         ELSE 1 END AS precision_ms,
+                    origin FROM input_events;
             CREATE TABLE IF NOT EXISTS cat_daily_rewards (
                 day TEXT PRIMARY KEY NOT NULL,
                 key_count INTEGER NOT NULL CHECK(key_count >= 0),
@@ -488,7 +493,7 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
             ]
             if let bounds = self.preciseBounds(base), self.db != nil, valid.contains(requested), bounds.1 > bounds.0 {
                 let interval = bounds
-                let extent = self.rows("SELECT MIN(time_ms) AS first_ms, MAX(time_ms) AS last_ms FROM statistics_records WHERE time_ms >= ? AND time_ms < ?", bounds: interval).first ?? [:]
+                let extent = self.rows("SELECT MIN(time_ms) AS first_ms, MAX(time_ms) AS last_ms FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'", bounds: interval).first ?? [:]
                 let first = extent["first_ms"] as? Int64
                 let last = extent["last_ms"] as? Int64
                 let span = max(0, (last ?? bounds.1) - (first ?? bounds.0))
@@ -524,13 +529,84 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
                 result["limited"] = trendStart > bounds.0 && (first ?? trendStart) < trendStart
                 result["first_ms"] = first
                 result["last_ms"] = last
+                // Character reports are whole local days.
+                // A partial-day selection includes the complete
+                // daily frequencies and labels that limitation.
+                let calendar = Calendar.current
+
+                let charStart = calendar.startOfDay(
+                    for: Date(
+                        timeIntervalSince1970:
+                            Double(bounds.0) / 1000
+                    )
+                )
+
+                let charLastDay = calendar.startOfDay(
+                    for: Date(
+                        timeIntervalSince1970:
+                            Double(bounds.1 - 1) / 1000
+                    )
+                )
+
+                let charEnd = calendar.date(
+                    byAdding: .day,
+                    value: 1,
+                    to: charLastDay
+                ) ?? charLastDay
+
+                let charBounds = (
+                    Int64(charStart.timeIntervalSince1970 * 1000),
+                    Int64(charEnd.timeIntervalSince1970 * 1000)
+                )
+
+                result["character_frequency"] = self.rows("""
+                    SELECT category,name,source,SUM(count) AS count
+                    FROM statistics_records
+                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*'
+                      AND category GLOB 'char_daily_*'
+                    GROUP BY category,name,source
+                    ORDER BY count DESC,category,name
+                    """, bounds: charBounds)
+
+                result["character_from_ms"] = charBounds.0
+                result["character_to_ms"] = charBounds.1
+
+                result["app_activity"] = self.rows("""
+                    SELECT
+                        category,
+                        name,
+                        source,
+                        SUM(count) AS count
+                    FROM statistics_records
+                    WHERE time_ms >= ?
+                      AND time_ms < ?
+                      AND category GLOB 'app_*'
+                    GROUP BY category,name,source
+                    ORDER BY count DESC
+                    """, bounds: interval)
+
+                result["app_recent"] = self.rows("""
+                    SELECT
+                        time_ms,
+                        category,
+                        name,
+                        source,
+                        count
+                    FROM statistics_records
+                    WHERE time_ms >= ?
+                      AND time_ms < ?
+                      AND category GLOB 'app_event_*'
+                    ORDER BY time_ms DESC
+                    LIMIT 99999999999999999
+                    """, bounds: interval)
+
                 result["summary"] = self.rows("""
                     SELECT category, SUM(count) AS count FROM statistics_records
-                    WHERE time_ms >= ? AND time_ms < ? GROUP BY category
+                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' GROUP BY category
                     """, bounds: interval)
                 result["details"] = self.rows("""
                     SELECT category,name,source,SUM(count) AS count,MAX(time_ms) AS last_ms
-                    FROM statistics_records WHERE time_ms >= ? AND time_ms < ?
+                    FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'
                     GROUP BY category,name,source ORDER BY count DESC,category,name
                     """, bounds: interval)
                 result["legacy_count"] = self.rows("""
@@ -538,7 +614,7 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
                     """, bounds: interval).first?["n"] ?? 0
                 result["recent"] = self.rows("""
                     SELECT time_ms,category,name,source,count,precision_ms FROM statistics_records
-                    WHERE time_ms >= ? AND time_ms < ? ORDER BY time_ms DESC,category,name LIMIT 200
+                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline') ORDER BY time_ms DESC,category,name LIMIT 99999999999999999
                     """, bounds: interval)
                 let expr: String
                 switch resolution {
@@ -554,7 +630,7 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
                 let precision = (resolution == "ms" || resolution == "second") ? " AND precision_ms=1" : ""
                 result["trend"] = self.rows("""
                     SELECT \(expr) AS bucket_ms, category, SUM(count) AS count
-                    FROM statistics_records WHERE time_ms >= ? AND time_ms < ?\(precision)
+                    FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'\(precision) AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline')
                     GROUP BY bucket_ms,category ORDER BY bucket_ms,category
                     """, bounds: trendBounds)
                 result["started_ms"] = self.rows("SELECT CAST(value AS INTEGER) AS value FROM metadata WHERE key='started_ms'").first?["value"]

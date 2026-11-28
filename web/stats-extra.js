@@ -19,7 +19,11 @@ const categoryLabels = {
 };
 
 const nameLabels = {
-  'Ordinary key': '普通按键',
+  'Ordinary key': '普通按键（旧记录，未细分）',
+  'Character key (anonymous)': '字符按键（活动次数）',
+  'Shortcut base key': '快捷键基础按键',
+  'Character repeat': '字符自动重复',
+  'Unclassified key': '其他未分类按键',
   'Other': '其他',
   'Left button': '鼠标左键',
   'Right button': '鼠标右键',
@@ -113,7 +117,7 @@ function switchPage(page) {
 
   $stats('legacyToday').hidden = page !== 'today';
   $stats('rangeControls').hidden =
-    !['history', 'input'].includes(page);
+    !['history', 'input', 'apps'].includes(page);
 
   $stats('save').disabled = !['today', 'history', 'input'].includes(page);
 
@@ -124,6 +128,114 @@ function switchPage(page) {
   inputData = null;
   $stats('inputDashboard').replaceChildren();
   requestStats();
+}
+
+function showPointerDistances(parent) {
+  const rows = inputData?.details || [];
+
+  const node = card('鼠标与妙控板距离');
+
+  const descriptions = [
+    ['mouse', '鼠标'],
+    ['trackpad', '妙控板']
+  ];
+
+  const grid = el(
+    'div',
+    undefined,
+    'metric-grid'
+  );
+
+  function total(category, source, prefix = '') {
+    return rows
+      .filter(r =>
+        r.category === category &&
+        r.source === source &&
+        r.name.startsWith(prefix)
+      )
+      .reduce(
+        (n, r) => n + Number(r.count),
+        0
+      ) / 1000;
+  }
+
+  function add(label, value, unit) {
+    const item = el('div');
+
+    item.append(
+      el('div', label, 'hint'),
+      el(
+        'div',
+        value.toLocaleString('zh-CN', {
+          maximumFractionDigits: 3
+        }) + ' ' + unit,
+        'metric-value'
+      )
+    );
+
+    grid.append(item);
+  }
+
+  for (const [source, label] of descriptions) {
+    add(
+      label + '系统事件位移',
+      total('pointer_distance_mpt', source),
+      'pt'
+    );
+
+    for (const [axis, name] of [
+      ['Vertical', '纵向'],
+      ['Horizontal', '横向']
+    ]) {
+      add(
+        label + name + '滚动',
+        total('scroll_distance_mpt', source, axis),
+        'pt'
+      );
+
+      const lines = total(
+        'scroll_distance_mline',
+        source,
+        axis
+      );
+
+      if (lines > 0) {
+        add(
+          label + name + '离散滚动',
+          lines,
+          '行'
+        );
+      }
+    }
+  }
+
+  function physical(label, category, source, name) {
+    const matching = rows.filter(r => r.category === category && r.source === source && r.name === name);
+    if (!matching.length) {
+      const item = el('div');
+      item.append(el('div', label, 'hint'), el('div', '无测量记录', 'metric-value'));
+      grid.append(item);
+      return;
+    }
+    const mm = matching.reduce((n, r) => n + Number(r.count), 0) / 1000;
+    const [v, unit] = mm >= 1000000 ? [mm / 1000000, 'km'] : mm >= 1000 ? [mm / 1000, 'm'] : mm >= 10 ? [mm / 10, 'cm'] : [mm, 'mm'];
+    add(label, v, unit);
+  }
+  physical('鼠标物理路程（校准后）', 'physical_distance_um', 'mouse', 'Movement');
+  if (rows.some(r => r.category === 'raw_distance_mcount' && r.source === 'mouse')) {
+    add('鼠标原始 HID 路程', total('raw_distance_mcount', 'mouse'), 'counts');
+  }
+  for (const [category, suffix] of [['physical_distance_um','（校准）'], ['physical_distance_estimated_um','（标称尺寸估算）']]) {
+    if (category === 'physical_distance_estimated_um' && !rows.some(r => r.category === category)) continue;
+    physical('妙控板手指总路程' + suffix, category, 'trackpad', 'Finger total');
+    physical('妙控板质心路程' + suffix, category, 'trackpad', 'Centroid');
+    for (const [n, label] of [['1','单指'], ['2','双指'], ['3','三指'], ['4+','四指及以上']]) {
+      physical(label + '手指累计路程' + suffix, category, 'trackpad', 'Fingers ' + n);
+    }
+  }
+  node.append(grid);
+
+  parent.append(node);
 }
 
 function showMetrics(parent) {
@@ -143,6 +255,8 @@ function showMetrics(parent) {
 
   node.append(grid);
   parent.append(node);
+
+  showPointerDistances(parent);
 }
 
 function trendRows() {
@@ -265,6 +379,7 @@ function detailGroups() {
   const grouped = new Map();
 
   for (const row of inputData?.details || []) {
+    if (row.category.startsWith("physical_distance_") || row.category.startsWith("raw_distance_")) continue;
     if (!grouped.has(row.category)) {
       grouped.set(row.category, []);
     }
@@ -275,7 +390,382 @@ function detailGroups() {
   return grouped;
 }
 
+
+
+const expandedCharacterGroups = new Set();
+
+function installCharacterStyles() {
+  if (document.getElementById('characterCompactStyle')) {
+    return;
+  }
+
+  const style = document.createElement('style');
+  style.id = 'characterCompactStyle';
+
+  style.textContent = `
+    .character-compact-summary {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0,1fr));
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .character-compact-metric {
+      padding: 10px 12px;
+      border: 1px solid var(--line);
+      border-radius: 9px;
+    }
+
+    .character-compact-number {
+      font-size: 21px;
+      font-weight: 650;
+      margin-top: 3px;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .character-group {
+      border-top: 1px solid var(--line);
+      margin: 0;
+    }
+
+    .character-group summary {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      cursor: pointer;
+      list-style: none;
+      padding: 11px 2px;
+      user-select: none;
+      font-size: 13px;
+      font-weight: 550;
+    }
+
+    .character-group summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .character-chevron {
+      display: inline-block;
+      width: 7px;
+      height: 7px;
+      border-right: 1.5px solid var(--muted);
+      border-bottom: 1.5px solid var(--muted);
+      transform: rotate(-45deg);
+      transition: transform 0.15s ease;
+      margin: 0 3px;
+    }
+
+    .character-group[open] .character-chevron {
+      transform: rotate(45deg);
+    }
+
+    .character-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+    }
+
+    .character-group-count {
+      margin-left: auto;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .character-group-body {
+      padding: 0 3px 10px 23px;
+    }
+
+    .character-compact-row {
+      display: grid;
+      grid-template-columns: 28px minmax(0,1fr) 48px;
+      align-items: center;
+      gap: 10px;
+      min-height: 29px;
+      font-size: 13px;
+    }
+
+    .character-compact-row .count {
+      text-align: right;
+      font-variant-numeric: tabular-nums;
+    }
+  `;
+
+  document.head.append(style);
+}
+
+function showCharacterFrequency(parent, detailed = true) {
+  installCharacterStyles();
+
+  const records = inputData?.character_frequency || [];
+  const node = card('字符使用统计');
+
+  const groups = [
+    ['char_daily_lower', '小写字母', '#7a9bca'],
+    ['char_daily_upper', '大写字母', '#9c83c1'],
+    ['char_daily_digit', '数字', '#69a38b'],
+    ['char_daily_symbol', '标点与符号', '#d39a59']
+  ];
+
+  const total = records.reduce(
+    (n, row) => n + Number(row.count), 0
+  );
+
+  const shifted = records
+    .filter(r => String(r.source).startsWith('character_daily_shift'))
+    .reduce((n, r) => n + Number(r.count), 0);
+
+  const summary = el(
+    'div',
+    undefined,
+    'character-compact-summary'
+  );
+
+  for (const [label, count] of [
+    ['字符输入次数', total],
+    ['Shift + 字符', shifted]
+  ]) {
+    const item = el(
+      'div',
+      undefined,
+      'character-compact-metric'
+    );
+
+    item.append(
+      el('div', label, 'hint'),
+      el(
+        'div',
+        count.toLocaleString(),
+        'character-compact-number'
+      )
+    );
+
+    summary.append(item);
+  }
+
+  node.append(summary);
+
+  const chineseCount = records
+    .filter(r => String(r.source).endsWith('_zh'))
+    .reduce((n,r) => n + Number(r.count), 0);
+
+  const englishCount = records
+    .filter(r => String(r.source).endsWith('_en'))
+    .reduce((n,r) => n + Number(r.count), 0);
+
+  const oldCount = Math.max(
+    0, total - chineseCount - englishCount
+  );
+
+  const languageSummary = el(
+    'div',
+    undefined,
+    'hint'
+  );
+
+  languageSummary.style.padding = '3px 0 8px';
+
+  languageSummary.textContent =
+    '中文模式 ' + chineseCount.toLocaleString() +
+    ' 次 · 英文模式 ' +
+    englishCount.toLocaleString() + ' 次' +
+    (oldCount > 0
+      ? ' · 旧记录未区分语言 ' +
+        oldCount.toLocaleString() + ' 次'
+      : '');
+
+  node.append(languageSummary);
+
+  const languageBar = el('div');
+
+  Object.assign(languageBar.style, {
+    display: 'flex',
+    height: '6px',
+    borderRadius: '4px',
+    overflow: 'hidden',
+    background: 'var(--line)',
+    marginBottom: '12px'
+  });
+
+  if (total > 0) {
+    for (const [count, color] of [
+      [chineseCount, '#d39a59'],
+      [englishCount, '#7a9bca'],
+      [oldCount, '#a59d8d']
+    ]) {
+      if (count <= 0) continue;
+
+      const part = el('span');
+
+      part.style.width =
+        count / total * 100 + '%';
+
+      part.style.background = color;
+
+      languageBar.append(part);
+    }
+  }
+
+  node.append(languageBar);
+
+  for (const [category, label, color] of groups) {
+    const counts = new Map();
+
+    for (const row of records) {
+      if (row.category !== category) continue;
+
+      const item = counts.get(row.name) || {
+        count: 0,
+        shift: 0
+      };
+
+      item.count += Number(row.count);
+
+      if (String(row.source).startsWith('character_daily_shift')) {
+        item.shift += Number(row.count);
+      }
+
+      counts.set(row.name, item);
+    }
+
+    const sorted = [...counts.entries()]
+      .sort((a,b) =>
+        b[1].count - a[1].count ||
+        a[0].localeCompare(b[0])
+      );
+
+    const groupTotal = sorted.reduce(
+      (n, item) => n + item[1].count, 0
+    );
+
+    const details = el(
+      'details',
+      undefined,
+      'character-group'
+    );
+
+    details.open = expandedCharacterGroups.has(category);
+
+    const heading = el('summary');
+
+    const chevron = el(
+      'span',
+      undefined,
+      'character-chevron'
+    );
+
+    const dot = el(
+      'span',
+      undefined,
+      'character-dot'
+    );
+
+    dot.style.background = color;
+
+    heading.append(
+      chevron,
+      dot,
+      el('span', label),
+      el(
+        'span',
+        groupTotal.toLocaleString(),
+        'character-group-count'
+      )
+    );
+
+    details.append(heading);
+
+    const body = el(
+      'div',
+      undefined,
+      'character-group-body'
+    );
+
+    const max = Math.max(
+      1, ...sorted.map(item => item[1].count)
+    );
+
+    if (!sorted.length) {
+      body.append(el('p', '暂无记录', 'hint'));
+    }
+
+    for (const [character, item] of sorted) {
+      const row = el(
+        'div',
+        undefined,
+        'character-compact-row'
+      );
+
+      const key = el('span', character);
+
+      key.style.fontFamily = 'monospace';
+      key.style.fontWeight = '600';
+      key.title = `Shift 输入 ${item.shift} 次`;
+
+      const track = el(
+        'div',
+        undefined,
+        'detail-track'
+      );
+
+      const fill = el('span');
+      fill.style.width =
+        item.count / max * 100 + '%';
+
+      fill.style.background = color;
+      track.append(fill);
+
+      row.append(
+        key,
+        track,
+        el(
+          'span',
+          item.count.toLocaleString(),
+          'count'
+        )
+      );
+
+      body.append(row);
+    }
+
+    details.append(body);
+
+    details.addEventListener('toggle', () => {
+      if (details.open) {
+        expandedCharacterGroups.add(category);
+      } else {
+        expandedCharacterGroups.delete(category);
+      }
+    });
+
+    node.append(details);
+  }
+
+  node.append(el(
+    'p',
+    '',
+    'hint'
+  ));
+
+  if (inputData?.character_from_ms !== undefined &&
+      inputData?.character_to_ms !== undefined) {
+    const from = new Date(inputData.character_from_ms);
+    const to = new Date(inputData.character_to_ms - 1);
+
+    node.append(el(
+      'p',
+      '字符统计日期：' +
+      from.toLocaleDateString() +
+      ' — ' +
+      to.toLocaleDateString(),
+      'hint'
+    ));
+  }
+
+  parent.append(node);
+}
+
 function showDetails(parent) {
+  showCharacterFrequency(parent, true);
+
   const groups = detailGroups();
 
   for (const [category, label] of Object.entries(categoryLabels)) {
@@ -373,7 +863,12 @@ function renderInputStats() {
 
   if (inputPage === 'today' || inputPage === 'history') {
     showMetrics(parent);
+    showCharacterFrequency(parent, false);
     showTrend(parent);
+  } else if (inputPage === 'apps') {
+
+    showApplicationActivity(parent);
+
   } else if (inputPage === 'input') {
     showDetails(parent);
   } else {
@@ -386,10 +881,10 @@ function renderInputStats() {
 
   $stats('statisticsNotice').textContent =
     `新增统计自 ${started} 起累计。` +
-    '快捷键与按键可能重合，不直接相加。' +
+    '' +
     (inputData.status === 'pending'
       ? ' 当前仅显示已提交数据。'
-      : ' 数据仅保存在本机。');
+      : ' ');
 }
 
 window.initInputStats = result => {
@@ -406,6 +901,25 @@ function drawExpandedCard() {
     ? drawCard() : null;
 
   const details = [];
+
+  if (inputData?.character_frequency?.length) {
+    const characters = new Map();
+
+    for (const row of inputData.character_frequency) {
+      characters.set(
+        row.name,
+        (characters.get(row.name) || 0) +
+          Number(row.count)
+      );
+    }
+
+    details.push(['每日字符频率', null]);
+
+    for (const [name, count] of [...characters.entries()]
+      .sort((a,b) => b[1] - a[1])) {
+      details.push([name, count.toLocaleString()]);
+    }
+  }
 
   for (const [category, rows] of detailGroups()) {
     details.push([categoryLabels[category] || category, null]);

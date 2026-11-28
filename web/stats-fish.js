@@ -22,7 +22,7 @@ function makeFishHistory(){
   const record=day=>records.find(r=>r.day===day);
   const node=card('小鱼干日记');
   const summary=el('div',undefined,'fish-history-summary');
-  for(const [label,value] of [['今日',record(today)?.fish_count??0],['昨日',record(yesterday)?.fish_count??null],['累计（已保留记录）',records.reduce((n,r)=>n+r.fish_count,0)]]){
+  for(const [label,value] of [['今日',record(today)?.fish_count??0],['昨日',record(yesterday)?.fish_count??null],['累计',records.reduce((n,r)=>n+r.fish_count,0)]]){
     const tile=el('div');tile.append(el('div',label,'hint'),el('strong',value===null?'—':value.toLocaleString()+' 条'));summary.append(tile);
   }
   node.append(summary);
@@ -56,7 +56,7 @@ function makeFishHistory(){
   }
   table.append(body);node.append(table);
   if(!filtered.length)node.append(el('p','该日期范围没有保留的记忆记录。','hint'));
-  node.append(el('p','每天独立计算，每 300 下获得一条；累计不随跨日清零。没有记录的日期不伪造为 0。','hint'));
+  node.append(el('p','','hint'));
   return node;
 }
 function refreshFishHistory(){

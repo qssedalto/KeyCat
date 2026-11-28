@@ -1,6 +1,4 @@
 import Cocoa
-import SwiftUI
-import Combine
 import WebKit
 import IOKit.hid
 import Darwin
@@ -22,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var eventTap: CFMachPort?
     var keyboardAllowed = true
     var pendingDelta = CGPoint.zero
+    lazy var physicalMotion = KeyCatPhysicalMotion(defaults: defaults)
     var pointerDevice = "mouse"
     var pointerMouseAt: TimeInterval = -100
     var pointerPadAt: TimeInterval = -100
@@ -30,6 +29,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var pointerManagers: [IOHIDManager] = []
     var pointerGestureMonitors: [Any] = []
     var heldModifiers = Set<Int>()
+    private var lastCharacterModifierState = ""
     var shortcutModifierTokens: [Int: UUID] = [:]
     var specialHID: IOHIDManager?
     var mouseHIDProbe: IOHIDManager?
@@ -52,10 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var inputStatistics = KeyCatStatisticsStore(
         url: supportFile("KeyCatStatistics.sqlite")
     )
+    lazy var appActivityMonitor =
+        KeyCatAppActivityMonitor(app: self)
+
     lazy var inputCollector = KeyCatInputCollector(
         store: inputStatistics
     )
+    lazy var capsLockMonitor = KeyCatCapsLockMonitor(app: self)
+    lazy var dictationMonitor = KeyCatDictationMonitor(app: self)
+    lazy var systemStateMonitor = KeyCatSystemStateMonitor(app: self)
+    lazy var adjustmentMonitor = KeyCatAdjustmentMonitor(app: self)
     lazy var clipboardHUD = CatClipboardHUD(app: self)
+    lazy var feedbackOverlay = KeyCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
 
     var scale: CGFloat {
@@ -125,7 +133,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     var privacy: Bool {
         get { defaults.bool(forKey: "privacy") }
-        set { defaults.set(newValue, forKey: "privacy") }
+        set {
+            if newValue != privacy {
+                flushPhysicalMotion(force: true)
+                physicalMotion.setRecording(statusReports && !newValue)
+            }
+            defaults.set(newValue, forKey: "privacy")
+        }
     }
     /// Clicks always pass through to the window underneath; the menu is then reached from the menu bar.
     var clickThrough: Bool {
@@ -186,6 +200,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             inputStatistics.saveDailyRewards(memory: saved)
         }
         clipboardHUD.start()
+
+        if statusReports {
+            systemStateMonitor.start()
+            appActivityMonitor.start()
+        }
         startKeyboardTap()
         let check = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.releaseLostKeys() }
@@ -201,6 +220,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        feedbackOverlay.reset()
+
+        adjustmentMonitor.reset()
+        systemStateMonitor.stop()
+        appActivityMonitor.stop()
+        capsLockMonitor.stop()
+        dictationMonitor.stop()
+        flushPhysicalMotion(force: true)
         if statusReports {
             inputStatistics.finish()
         }
@@ -227,10 +254,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func pageLoaded(_ cat: CatPanel) {
+        if cat.isMain { feedbackOverlay.reset() }
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
+        cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
+        cat.js(feedbackSymbolCatalogScript())
+
+        cat.js(characterModifierScript(
+            CGEventSource.flagsState(.combinedSessionState)
+        ))
+
+        cat.js(capsLockMonitor.presentationScript(
+            CGEventSource.flagsState(.combinedSessionState)
+        ))
+
+        if dictationMonitor.active ||
+           dictationMonitor.voiceKeyHeld {
+            cat.js(dictationMonitor.presentationScript())
+        }
+
         guard cat.isMain, statusReports else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.reportStatus() }
         statusTimer?.invalidate()
@@ -293,8 +337,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Frame loop: forward the pointer to the page.
 
+    func flushPhysicalMotion(force: Bool = false) {
+        physicalMotion.finishReports()
+        physicalMotion.flush(force: force) { bucket, count in
+            guard statusReports else { return }
+            inputStatistics.record(bucket.metric.category, bucket.metric.name, bucket.metric.source,
+                                   timeMS: bucket.timeMS, count: count)
+        }
+    }
+
     func tick() {
-        clipboardHUD.tick()
+        physicalMotion.setRecording(statusReports && !privacy)
+        flushPhysicalMotion()
+        let physicalCalls = physicalMotion.animationCalls()
+        adjustmentMonitor.poll()
+        systemStateMonitor.pollSpotlightFast()
+        feedbackOverlay.tick()
         let screen = NSEvent.mouseLocation
         let delta = pendingDelta
         pendingDelta = .zero
@@ -305,7 +363,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 cat.lastCursor = page
                 calls.append("cat.cursor(\(Int(page.x)),\(Int(page.y)))")
             }
-            if delta != .zero { calls.append(String(format: "cat.mouseMove(%.1f,%.1f)", delta.x, delta.y)) }
+            if delta != .zero { calls.append(String(format: "cat.mouseMove(%.1f,%.1f,true)", delta.x, delta.y)) }
+            calls.append(contentsOf: physicalCalls)
             // Each cat knows where the other one's head is, to look at it and play.
             if cats.count > 1 {
                 let other = cats[1 - cat.index]
@@ -326,7 +385,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Messages from a cat's page: what is under the pointer, the memory to keep, a file to save,
     /// a picture for the 今日小结 card, something to pass on to the other cat.
     func catMessage(_ cat: CatPanel, _ body: [String: Any]) {
-        if let value = body["hit"] as? String {
+        if let geometry = body["feedbackGeometry"] as? [String: Any] {
+            feedbackOverlay.receiveGeometry(geometry, from: cat)
+        } else if cat.isMain, let feedback = body["feedbackOverlay"] as? [String: Any] {
+            feedbackOverlay.receive(feedback)
+        } else if let value = body["hit"] as? String {
             cat.hit = value
             cat.updateMouseTarget()
             refreshCursor(cat)
@@ -359,7 +422,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         guard ["gif", "png"].contains((safe as NSString).pathExtension.lowercased()), !safe.hasPrefix("."),
               let data = Data(base64Encoded: base64) else { return }
-        let dir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("KeyCat")
+        let dir: URL
+        if (safe as NSString).pathExtension.lowercased() == "gif" {
+            dir = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/KeyCat", isDirectory: true)
+        } else {
+            dir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
+                .appendingPathComponent("KeyCat", isDirectory: true)
+        }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             let url = dir.appendingPathComponent(safe)
@@ -390,7 +460,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         NSEvent.addGlobalMonitorForEvents(matching: moves) { [weak self] event in
             MainActor.assumeIsolated { self?.addDelta(event) }
         }
-        NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
+        NSEvent.addLocalMonitorForEvents(matching: moves) { [weak self] event in
             MainActor.assumeIsolated { self?.addDelta(event) }
             return event
         }
@@ -400,9 +470,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self?.routePointerScroll(event)
             }
         }
+        NSEvent.addLocalMonitorForEvents(
+            matching: [.scrollWheel]
+        ) { [weak self] event in
+
+            MainActor.assumeIsolated {
+                self?.routePointerScroll(event)
+            }
+
+            return event
+        }
+
         let buttons: NSEvent.EventTypeMask = [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp]
         NSEvent.addGlobalMonitorForEvents(matching: buttons) { [weak self] event in
             MainActor.assumeIsolated {
+                if event.type == .leftMouseDown, let point = event.cgEvent?.location {
+                    self?.systemStateMonitor.desktopClick(at: point)
+                }
                 let down = [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type)
                 self?.selectPointer(self?.pointerSource(event) ?? "mouse")
                 self?.js("cat.mouseButton(\(down))")
@@ -421,13 +505,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func addDelta(_ event: NSEvent) {
-        selectPointer(pointerSource(event))
+        let source = pointerSource(event)
+
+        statisticsPointerDistance(
+            event,
+            source: source
+        )
+
+        selectPointer(source)
         pendingDelta.x += event.deltaX
         pendingDelta.y += event.deltaY
     }
 
     /// Only which key went down or up reaches the page; nothing typed is stored or logged.
     func handleKey(_ keyCode: Int, down: Bool) {
+        if !down,
+           keyCode == 96,
+           specialHID == nil {
+            dictationMonitor.voiceKeyChanged(
+                source: 0,
+                down: false
+            )
+        }
         if let code = KeyMap.code(keyCode),
            code == "CapsLock" ||
            (code.hasPrefix("F") && Int(code.dropFirst()) != nil) {
@@ -446,6 +545,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// label hang over the keyboard until pressed again. So a key held for a while is checked
     /// against the keyboard itself, and let go if it is not actually down.
     func releaseLostKeys() {
+        syncCharacterModifiers(
+            CGEventSource.flagsState(.combinedSessionState)
+        )
         let now = Date()
         for (keyCode, since) in heldKeys where now.timeIntervalSince(since) > 0.4 {
             if CGEventSource.keyState(.combinedSessionState, key: CGKeyCode(keyCode)) { continue }
@@ -527,7 +629,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
+    func characterModifierScript(
+        _ flags: CGEventFlags
+    ) -> String {
+        let shift = flags.contains(.maskShift)
+        let caps = flags.contains(.maskAlphaShift)
+
+        let chinese = KeyCatCharacterMode.isChinese()
+
+        let shortcut =
+            flags.contains(.maskCommand) ||
+            flags.contains(.maskControl) ||
+            flags.contains(.maskAlternate)
+
+        return "cat.characterModifiers(\(shift),\(caps),\(chinese),\(shortcut))"
+    }
+
+    func syncCharacterModifiers(
+        _ flags: CGEventFlags
+    ) {
+        capsLockMonitor.sync(flags)
+        let script = characterModifierScript(flags)
+
+        guard lastCharacterModifierState != script else {
+            return
+        }
+
+        lastCharacterModifierState = script
+        js(script)
+    }
+
     func handleFlags(_ keyCode: Int, _ flags: CGEventFlags) {
+        syncCharacterModifiers(flags)
         if keyCode == 57 {
             handleKey(keyCode, down: true)
             return
@@ -662,14 +795,51 @@ private let specialHIDCallback: IOHIDValueCallback = {
         )
     }
 
-    guard let code = specialUsages[(page << 16) | usage],
-          IOHIDValueGetIntegerValue(value) != 0 else { return }
+    let usageID = (page << 16) | usage
+
+    guard let code = specialUsages[usageID] else {
+        return
+    }
+
+    let down = IOHIDValueGetIntegerValue(value) != 0
 
     let app = Unmanaged<AppDelegate>
         .fromOpaque(context).takeUnretainedValue()
 
     MainActor.assumeIsolated {
-        app.pulseSpecial(code)
+        // Standard physical Caps Lock key.
+        // Handle real press and release instead of
+        // treating every report as a short pulse.
+        if code == "CapsLock" &&
+           page == 0x07 &&
+           usage == 0x39 {
+
+            app.capsLockMonitor.hidChanged(
+                down: down
+            )
+
+            return
+        }
+
+        if code == "F5" {
+            if down, app.heldModifiers.contains(63) || CGEventSource.keyState(.combinedSessionState, key: 63) {
+                app.pulseSpecial("F5", fnOverride: true)
+                return
+            }
+            // Bypass pulseSpecial entirely.
+            // Standard HID F5 is the confirmed hardware
+            // report on this Magic Keyboard.
+            app.dictationMonitor.voiceKeyChanged(
+                source: usageID,
+                down: down
+            )
+
+            return
+        }
+
+        if down {
+            app.pulseSpecial(code)
+        }
     }
 }
 
@@ -742,24 +912,60 @@ extension AppDelegate {
     }
 
     func pulseSpecial(_ code: String, fnOverride: Bool? = nil) {
+
+        if code == "CapsLock" &&
+           capsLockMonitor.suppressFallback {
+            return
+        }
+
+        if code == "F5", fnOverride != true {
+            if specialHID == nil {
+                dictationMonitor.voiceKeyChanged(
+                    source: 0,
+                    down: true
+                )
+            }
+
+            return
+        }
+
+        let presentation = functionKeyPresentation(code, fnOverride: fnOverride)
+        let systemKey = presentation != "null" && (code == "ScreenLock" || (code.hasPrefix("F") && Int(code.dropFirst()) != nil))
+        if systemKey, ["F1", "F2", "F10", "F11", "F12"].contains(code) {
+            adjustmentMonitor.request(code)
+        }
         specialDiagnostic("Animation dispatch: \(code)")
+
         let now = ProcessInfo.processInfo.systemUptime
 
-        // Avoid duplicate HID and system events.
-        if let last = specialTimes[code], now - last < 0.10 {
+        if let last = specialTimes[code],
+           now - last < 0.10 {
             return
         }
 
         specialTimes[code] = now
+
         statisticsSpecial(code)
+
+        if systemKey, !["F1", "F2", "F10", "F11", "F12"].contains(code) {
+            systemFunctionFeedback(code)
+        }
         keyEvents += 1
 
-        js("cat.key('\(code)',true,\(functionKeyPresentation(code, fnOverride: fnOverride)))")
+        js("cat.key('\(code)',true,\(systemKey ? "null" : presentation),\(systemKey))")
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
-            [weak self] in
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + 0.16
+        ) { [weak self] in
             guard let self,
-                  self.specialTimes[code] == now else { return }
+                  self.specialTimes[code] == now else {
+                return
+            }
+
+            if code == "CapsLock" &&
+               self.capsLockMonitor.held {
+                return
+            }
 
             self.js("cat.key('\(code)',false)")
         }
@@ -773,7 +979,7 @@ extension AppDelegate {
         let key = (data >> 16) & 0xFFFF
         let state = (data >> 8) & 0xFF
 
-        guard state == 0x0A, (data & 1) == 0 else { return }
+        guard state == 0x0A else { return }
 
         let mapping: [Int: String] = [
             3: "F1",
@@ -790,6 +996,14 @@ extension AppDelegate {
         ]
 
         if let code = mapping[key] {
+            // Repeated system key events extend live sampling without
+            // counting a second physical key press or creating popups.
+            if (data & 1) != 0 {
+                if ["F1", "F2", "F11", "F12"].contains(code) {
+                    adjustmentMonitor.request(code)
+                }
+                return
+            }
             pulseSpecial(code)
         }
     }
@@ -807,7 +1021,7 @@ extension AppDelegate {
         guard !fnDown || code == "ScreenLock" else { return "null" }
 
         let symbols: [String: (String, String)] = [
-            "ScreenLock": ("lock", "锁定"),
+            "ScreenLock": ("lock", "锁定屏幕"),
             "MouseForward": ("arrow.right", "前进"),
             "MouseBack": ("arrow.left", "后退"),
             "MouseThumb": ("hand.point.up.left", "拇指"),
@@ -833,18 +1047,19 @@ extension AppDelegate {
             "PadSwipeUp": ("arrow.up", "上滑"),
             "PadSwipeDown": ("arrow.down", "下滑"),
             "PadSmartZoom": ("magnifyingglass", "智能缩放"),
-            "F1": ("sun.min", "亮度降低"),
-            "F2": ("sun.max", "亮度提高"),
+            "F1": ("sun.min", "调低亮度"),
+            "F2": ("sun.max", "调高亮度"),
             "F3": ("rectangle.3.group", "调度中心"),
-            "F4": ("magnifyingglass", "聚焦搜索"),
+            "F4": ("magnifyingglass", "聚焦"),
+            "CapsLockState": ("capslock", "⇪"),
             "F5": ("mic", "听写"),
             "F6": ("moon", "勿扰模式"),
-            "F7": ("backward.fill", "上一首"),
-            "F8": ("playpause.fill", "播放暂停"),
-            "F9": ("forward.fill", "下一首"),
-            "F10": ("speaker.slash", "静音"),
-            "F11": ("speaker.wave.1", "降低音量"),
-            "F12": ("speaker.wave.3", "提高音量")
+            "F7": ("backward", "上一首"),
+            "F8": ("playpause", "播放/暂停"),
+            "F9": ("forward", "下一首"),
+            "F10": ("speaker", "静音"),
+            "F11": ("speaker.wave.1", "调低音量"),
+            "F12": ("speaker.wave.3", "调高音量")
         ]
 
         guard let spec = symbols[code] else {
@@ -923,6 +1138,8 @@ private func specialDiagnostic(_ message: String) {
 // Reconstruct modifiers carried by software-generated shortcuts.
 extension AppDelegate {
     func handleCGKeyDown(_ keyCode: Int, flags: CGEventFlags) {
+        syncCharacterModifiers(flags)
+        systemStateMonitor.shortcut(keyCode, flags: flags)
         // Observe asynchronously without delaying the input event.
         if keyCode == 9 &&
            flags.contains(.maskCommand) {
@@ -952,6 +1169,14 @@ extension AppDelegate {
         // A mouse macro may attach flags without separate modifier events.
         for (flag, keys, _) in families {
             guard flags.contains(flag) else { continue }
+
+            // macOS arrow keys carry the secondary-Fn flag
+            // even when the physical Fn key is not pressed.
+            // Never synthesize Fn for these navigation keys.
+            if flag == .maskSecondaryFn &&
+               (123...126).contains(keyCode) {
+                continue
+            }
 
             let physicallyHeld = keys.contains {
                 heldModifiers.contains($0)
@@ -1353,6 +1578,11 @@ extension AppDelegate {
 
         let route = isPad ? "trackpad" : "mouse"
 
+        statisticsScrollDistance(
+            event,
+            source: route
+        )
+
         if route != rawPadLastScrollRoute {
             rawPadLastScrollRoute = route
             specialDiagnostic(
@@ -1464,7 +1694,7 @@ private func recordPointerHID(
           IOHIDValueGetLength(value) <= MemoryLayout<Int>.size
     else { return }
 
-    guard IOHIDValueGetIntegerValue(value) != 0 else { return }
+    let integerValue = IOHIDValueGetIntegerValue(value)
 
     let element = IOHIDValueGetElement(value)
     let page = IOHIDElementGetUsagePage(element)
@@ -1478,12 +1708,25 @@ private func recordPointerHID(
 
     MainActor.assumeIsolated {
         let t = ProcessInfo.processInfo.systemUptime
-
+        let hidDevice: IOHIDDevice? = IOHIDElementGetDevice(element)
+        if !isPad, page == 1, (usage == 0x30 || usage == 0x31),
+           IOHIDElementIsRelative(element), let device = hidDevice {
+            let service = IOHIDDeviceGetService(device)
+            if service != 0 {
+                app.physicalMotion.mouse(device: service, report: IOHIDElementGetReportID(element),
+                    stamp: IOHIDValueGetTimeStamp(value), axis: usage, value: Double(integerValue),
+                    recording: app.statusReports && !app.privacy)
+            }
+        }
+        guard integerValue != 0 else { return }
         if isPad {
             app.pointerPadAt = t
             if wheel { app.pointerPadWheelAt = t }
         } else {
             app.pointerMouseAt = t
+            if page == 1, (usage == 0x30 || usage == 0x31), IOHIDElementIsRelative(element) {
+                app.selectPointer("mouse")
+            }
             if wheel { app.pointerMouseWheelAt = t }
         }
     }
@@ -1532,9 +1775,9 @@ private var rawPadLastScrollRoute = ""
 private var rawPadGestureUntil: TimeInterval = -100
 
 private let rawPadCallback: RawMTCallback = {
-    _, data, count, _, _ in
+    _, data, count, timestamp, frameNumber in
 
-    guard count >= 0, count <= 16 else { return 0 }
+    guard count >= 0, count <= 16, count == 0 || data != nil else { return 0 }
 
     var points: [Int32: CGPoint] = [:]
 
@@ -1576,7 +1819,7 @@ private let rawPadCallback: RawMTCallback = {
     let frame = points
 
     DispatchQueue.main.async {
-        rawPadOwner?.handleRawTrackpad(frame)
+        rawPadOwner?.handleRawTrackpad(frame, timestamp: timestamp, frame: frameNumber)
     }
 
     return 0
@@ -1652,7 +1895,9 @@ extension AppDelegate {
         specialDiagnostic("Raw trackpad listener requested")
     }
 
-    func handleRawTrackpad(_ points: [Int32: CGPoint]) {
+    func handleRawTrackpad(_ points: [Int32: CGPoint], timestamp: Double, frame: Int32) {
+        physicalMotion.trackpad(points, timestamp: timestamp, frame: frame,
+                                 recording: statusReports && !privacy)
         statisticsContacts(points.count)
         let t = ProcessInfo.processInfo.systemUptime
         let count = points.count
@@ -1842,151 +2087,15 @@ extension AppDelegate {
 
 // MARK: - Passive clipboard HUD
 
-private final class ClipboardHUDPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
-    override var canBecomeMain: Bool { false }
-}
-
-
-// Native Liquid Glass speech bubble silhouette.
-private struct ClipboardHUDShape: SwiftUI.Shape {
-    func path(in rect: CGRect) -> SwiftUI.Path {
-        let w = rect.width
-        let h = rect.height - 7
-        let r: CGFloat = 17
-        let m = w / 2
-
-        var p = SwiftUI.Path()
-
-        p.move(to: CGPoint(x: r, y: 0))
-        p.addLine(to: CGPoint(x: w - r, y: 0))
-
-        p.addQuadCurve(
-            to: CGPoint(x: w, y: r),
-            control: CGPoint(x: w, y: 0)
-        )
-
-        p.addLine(to: CGPoint(x: w, y: h - r))
-
-        p.addQuadCurve(
-            to: CGPoint(x: w - r, y: h),
-            control: CGPoint(x: w, y: h)
-        )
-
-        p.addLine(to: CGPoint(x: m + 12, y: h))
-
-        p.addQuadCurve(
-            to: CGPoint(x: m + 7, y: h + 2),
-            control: CGPoint(x: m + 9, y: h)
-        )
-
-        p.addQuadCurve(
-            to: CGPoint(x: m, y: h + 7),
-            control: CGPoint(x: m + 2, y: h + 7)
-        )
-
-        p.addQuadCurve(
-            to: CGPoint(x: m - 7, y: h + 2),
-            control: CGPoint(x: m - 2, y: h + 7)
-        )
-
-        p.addQuadCurve(
-            to: CGPoint(x: m - 12, y: h),
-            control: CGPoint(x: m - 9, y: h)
-        )
-
-        p.addLine(to: CGPoint(x: r, y: h))
-
-        p.addQuadCurve(
-            to: CGPoint(x: 0, y: h - r),
-            control: CGPoint(x: 0, y: h)
-        )
-
-        p.addLine(to: CGPoint(x: 0, y: r))
-
-        p.addQuadCurve(
-            to: CGPoint(x: r, y: 0),
-            control: CGPoint(x: 0, y: 0)
-        )
-
-        p.closeSubpath()
-        return p
-    }
-}
-
-
-private struct ClipboardHUDPayload: Equatable {
-    var message: String = ""
-    var symbol: String = "checkmark.circle.fill"
-    var success: Bool = true
-}
-
-private final class ClipboardHUDModel: ObservableObject {
-    @Published var payload = ClipboardHUDPayload()
-}
-
-private struct ClipboardBubble: SwiftUI.View {
-    @ObservedObject var model: ClipboardHUDModel
-
-    private var content: some SwiftUI.View {
-        HStack(alignment: .center, spacing: 9) {
-            SwiftUI.Image(systemName: model.payload.symbol)
-                .font(.system(size: 16, weight: .semibold))
-                .symbolRenderingMode(.monochrome)
-                .foregroundStyle(
-                    model.payload.success
-                        ? Color.green : Color.primary
-                )
-                .fixedSize()
-
-            Text(model.payload.message)
-                .font(.custom(
-                    "Avenir Next", size: 13
-                ).weight(.semibold))
-                .foregroundStyle(Color.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .fixedSize(horizontal: true, vertical: false)
-        }
-        .padding(.horizontal, 12)
-        .frame(width: 212, height: 37)
-        .padding(.bottom, 7)
-        .allowsHitTesting(false)
-    }
-
-    @ViewBuilder
-    var body: some SwiftUI.View {
-        if #available(macOS 26.0, *) {
-            content
-                .glassEffect(
-                    .regular,
-                    in: ClipboardHUDShape()
-                )
-                .padding(4)
-        } else {
-            content
-                .background(
-                    .regularMaterial,
-                    in: ClipboardHUDShape()
-                )
-                .padding(4)
-        }
-    }
-}
-
 @MainActor
 final class CatClipboardHUD {
     weak var app: AppDelegate?
 
-    private var window: NSPanel?
-    private var bubble: NSHostingView<ClipboardBubble>?
-    private let hudModel = ClipboardHUDModel()
     private var clipboardTimer: Timer?
     private var candidateChange: Int?
     private var candidateAt: TimeInterval = 0
     private var monitors: [Any] = []
 
-    private var expires: TimeInterval = 0
     private var pendingCopy: Int?
     private var copyDeadline: TimeInterval = 0
     private var lastChange: Int?
@@ -2013,9 +2122,6 @@ final class CatClipboardHUD {
         started = true
 
         lastChange = NSPasteboard.general.changeCount
-
-        // Prepare the panel once, without showing or activating it.
-        build()
 
         let timer = Timer(
             timeInterval: 0.05,
@@ -2231,138 +2337,17 @@ final class CatClipboardHUD {
         }
     }
 
-    private func build() {
-        let frame = NSRect(
-            x: 0, y: 0, width: 220, height: 52
-        )
-
-        let p = ClipboardHUDPanel(
-            contentRect: frame,
-            styleMask: [.borderless, .nonactivatingPanel],
-            backing: .buffered,
-            defer: false
-        )
-
-        p.isOpaque = false
-        p.backgroundColor = .clear
-        p.hasShadow = false
-        p.ignoresMouseEvents = true
-        p.hidesOnDeactivate = false
-        p.isReleasedWhenClosed = false
-        p.level = .floating
-        p.collectionBehavior = [
-            .canJoinAllSpaces,
-            .stationary,
-            .fullScreenAuxiliary,
-            .ignoresCycle
-        ]
-
-        let v = NSHostingView(
-            rootView: ClipboardBubble(model: hudModel)
-        )
-        v.frame = frame
-        v.autoresizingMask = [.width, .height]
-        p.contentView = v
-
-        window = p
-        bubble = v
-    }
-
-    private func position() {
-        guard let app,
-              !app.cats.isEmpty,
-              let window
-        else { return }
-
-        let head = app.main.headOnScreen
-        let cat = app.panel.frame
-
-        let screen = NSScreen.screens.first {
-            $0.frame.contains(head)
-        } ?? app.panel.screen ?? NSScreen.main
-
-        guard let visible = screen?.visibleFrame else {
-            return
-        }
-
-        let w = window.frame.width
-        let h = window.frame.height
-
-        let x = min(
-            visible.maxX - w,
-            max(visible.minX, head.x - cat.width * 0.065 - w / 2)
-        )
-
-        let y = min(
-            visible.maxY - h,
-            max(visible.minY, head.y + cat.height * 0.15 + 4)
-        )
-
-        window.setFrameOrigin(NSPoint(x: x, y: y))
-    }
-
     private func show(
         _ text: String,
         _ icon: String,
         _ success: Bool
     ) {
-        guard let app,
-              !app.cats.isEmpty,
-              app.panel.isVisible,
-              !app.privacy
-        else { return }
-
+        guard let app, !app.cats.isEmpty, app.panel.isVisible,
+              !app.privacy, app.main.pageReady else { return }
         diagnostic("Show requested: \(text)")
-        if window == nil { build() }
-
-        let payload = ClipboardHUDPayload(
-            message: text,
-            symbol: icon,
-            success: success
-        )
-
-        if hudModel.payload != payload {
-            hudModel.payload = payload
-        }
-
-        expires =
-            ProcessInfo.processInfo.systemUptime + 1.2
-
-        position()
-        window?.alphaValue = 1
-
-        if window?.isVisible != true {
-            window?.orderFrontRegardless()
-            diagnostic("Panel ordered front")
-        }
-    }
-
-    func tick() {
-        guard started, let app else { return }
-
-        if app.privacy {
-            window?.orderOut(nil)
-            return
-        }
-
-        guard window?.isVisible == true else {
-            return
-        }
-
-        let t = ProcessInfo.processInfo.systemUptime
-
-        guard !app.cats.isEmpty,
-              app.panel.isVisible,
-              t < expires
-        else {
-            window?.orderOut(nil)
-            return
-        }
-
-        position()
-
-        window?.alphaValue = CGFloat(
-            min(1, max(0, (expires - t) / 0.20))
-        )
+        let kind = success ? "clipboardCopy" : "clipboardPaste"
+        guard let data = try? JSONSerialization.data(withJSONObject: [text, kind]),
+              let json = String(data: data, encoding: .utf8) else { return }
+        app.main.js("cat.clipboardActivity(...\(json))")
     }
 }

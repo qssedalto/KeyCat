@@ -56,6 +56,7 @@
   // Pose springs. Gaze is quickest, then the head, then the body, like a real cat whose eyes
   // lock on first and whose body catches up last; damping under 1 gives a touch of follow-through.
   const P = {
+    padLean: new Spring(0, 3.6, 1), // small weight shift, not arm stretching
     shift: new Spring(0, 1.8, 0.72),     // sideways bend of the chest towards the busy paw
     hunch: new Spring(0, 1.6, 0.8),      // leaning forward over the board
     squash: new Spring(0, 2.2, 0.55),    // loafing down, plus the little dip on each key strike
@@ -262,7 +263,7 @@
     }
   }
 
-  function mousing(t) { return opts.role !== 'keys' && (S.mouseDown || t - S.lastMouse < 1.4); }
+  function mousing(t) { return opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
   // Lying over the keys to make you take a break: your keys still go in under it, its paws stay put.
   function blocking() { return !!S.nag; }
   // 敲键盘 (see `update`) holds down one key at a time; whatever ends the play lets it back up,
@@ -273,7 +274,20 @@
   const STOP_HOLD = 1.1;
   function stopping(t) { return !!S.stop && t - S.stop.last < STOP_HOLD && S.lying && S.lieAt === 'board' && !S.lying.up; }
 
-  function key(code, down, symbol = null) {
+  let shortcutLetterMode = false;
+
+  function shortcutPopupLabel(code, key) {
+    if (
+      shortcutLetterMode &&
+      /^Key[A-Z]$/.test(code)
+    ) {
+      return code.slice(3).toUpperCase();
+    }
+
+    return key.label;
+  }
+
+  function key(code, down, symbol = null, systemFunction = false) {
     const t = now();
     if (MODS.has(code)) { if (down) S.mods.add(code); else S.mods.delete(code); }
     if (down) { noteInput('key'); S.lastUserKey = t; }
@@ -283,7 +297,13 @@
     if (!k) return;
     // Caps lock sends no key-up on the Mac (it is often the input source switch too); let it
     // spring back by itself, whatever the press ends up doing, or its label never fades.
-    if (down && code === 'CapsLock') setTimeout(() => key(code, false), 120);
+    if (
+      down &&
+      code === 'CapsLock' &&
+      !window.webkit?.messageHandlers?.cat
+    ) {
+      setTimeout(() => key(code, false), 120);
+    }
     if (!down) {
       if (tailTap.key === k) { tailTap.down = false; return; }
       k.down = false;
@@ -299,7 +319,11 @@
       k.down = true;
       S.lastKey = t;
       S.strokes.push(t);
-      if (!opts.privacy) popup(k, t, 1, k.label, symbol);
+      if (!opts.privacy && !systemFunction) popup(
+        k, t, 1,
+        shortcutPopupLabel(code, k),
+        symbol, code
+      );
       // 阻止打字: with the keyboard taken, typing gets a paw held up at you and a wink.
       if (S.lying && S.lieAt === 'board' && P.lie.x > 0.6) {
         if (!stopping(t)) {
@@ -326,7 +350,13 @@
     // Mashing the keyboard (four or more keys inside 150 ms) is upsetting.
     if (S.strokes.filter(s => t - s < 0.15).length >= TUNING.mashKeys) poke(0.3, t);
     // F keys have no caps of their own and press the digit below; the label still names the F key.
-    if (!opts.privacy) popup(k, t, paw.side, /^F\d+$/.test(code) ? code : k.label, symbol);
+    if (!opts.privacy && !systemFunction) popup(
+      k, t, paw.side,
+      /^F\d+$/.test(code)
+        ? code
+        : shortcutPopupLabel(code, k),
+      symbol, code
+    );
     shortcut(k.code, code, t, paw);
   }
 
@@ -753,8 +783,24 @@
     }
   }
 
-  function popup(k, t, side, label = k.label, symbol = null) {
-    for (let i = popups.length - 1; i >= 0; i--) if (popups[i].key === k) { scene.remove(popups[i].sprite); popups.splice(i, 1); }
+  function popup(k, t, side, label = k.label, symbol = null, code = null) {
+
+    if (
+      k.code === 'CapsLock' &&
+      code !== 'CapsLockState' &&
+      popups.some(p => p.capsLockState)
+    ) {
+      return;
+    }
+    for (let i = popups.length - 1; i >= 0; i--) if (
+      popups[i].key === k &&
+      !popups[i].dictation &&
+      !popups[i].capsLockState
+    ) {
+      scene.remove(popups[i].sprite);
+      popups[i].sprite.material.dispose();
+      popups.splice(i, 1);
+    }
     const { tex, aspect } = K.labelTexture(symbol?.fallback || label, 'cap', symbol);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
     sprite.renderOrder = 40;
@@ -762,18 +808,495 @@
     sprite.userData.base = sprite.position.clone();
     sprite.userData.aspect = aspect;
     scene.add(sprite);
-    popups.push({ key: k, sprite, t0: t, upAt: null });
+    popups.push({ key: k, sprite, t0: t, upAt: null, code });
   }
 
   // What the cat says, in a bubble by its head. One at a time.
   let bubble = null;
-  function say(text, dur = 2.6) {
-    if (bubble) scene.remove(bubble.sprite);
-    const { tex, aspect } = K.bubbleTexture(text);
+
+  let systemBubble = null;
+  let voiceFeedback = null;
+  let spotlightFeedback = false;
+  let clipboardFeedback = null;
+
+  // On macOS, use the exact same Canvas textures in click-through panels
+  // outside the cat's fixed WebGL crop. Browser preview retains sprites.
+  function hasNativeFeedback() {
+    return opts.persist && !opts.privacy && !!window.webkit?.messageHandlers?.cat;
+  }
+  function hideNativeFeedback(channel) {
+    if (window.webkit?.messageHandlers?.cat && opts.persist) post({feedbackOverlay:{channel,hide:true}});
+  }
+  // Publish compact screen-space bounds of the actually drawn model. Never
+  // read back the WebGL framebuffer; project only the geometry we already own.
+  let feedbackGeometryAt = -100, feedbackGeometryKey = '';
+  const feedbackMVP = new THREE.Matrix4();
+  const feedbackViewProjection = new THREE.Matrix4();
+  function reportFeedbackGeometry(force = false) {
+    if (!window.webkit?.messageHandlers?.cat || opts.privacy || !window.innerWidth || !window.innerHeight) return;
+    const t = now();
+    // Higher cadence only while feedback is visible. Idle geometry remains cheap.
+    const active = !!(bubble || systemBubble || clipboardFeedback);
+    const interval = active ? 1/30 : opts.persist ? 0.25 : 1/15;
+    if (!force && t - feedbackGeometryAt < interval - 0.001) return;
+    feedbackGeometryAt = t;
+    const width = window.innerWidth, height = window.innerHeight;
+    feedbackViewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    // Cache each mesh projection within this sample (head and blockers share it).
+    const projectedCache = new Map();
+    function projected(meshes, pad = 1) {
+      let l = Infinity, top = Infinity, r = -Infinity, bottom = -Infinity;
+      for (const m of meshes) {
+        if (!m || !m.isMesh || !m.visible) continue;
+        let visible = true;
+        for (let p = m.parent; p; p = p.parent) if (!p.visible) { visible = false; break; }
+        if (!visible) continue;
+        const cached = projectedCache.get(m);
+        if (cached) {
+          l=Math.min(l,cached[0]); top=Math.min(top,cached[1]);
+          r=Math.max(r,cached[2]); bottom=Math.max(bottom,cached[3]);
+          continue;
+        }
+        let ml=Infinity, mt=Infinity, mr=-Infinity, mb=-Infinity;
+        const a = m.geometry?.attributes?.position;
+        if (!a) continue;
+        const e = feedbackMVP.multiplyMatrices(feedbackViewProjection, m.matrixWorld).elements;
+        for (let i = 0; i < a.count; i++) {
+          const x = a.getX(i), y = a.getY(i), z = a.getZ(i);
+          const w = e[3]*x+e[7]*y+e[11]*z+e[15];
+          if (w <= 0.0001) continue;
+          const px = ((e[0]*x+e[4]*y+e[8]*z+e[12])/w+1)*width/2;
+          const py = (1-(e[1]*x+e[5]*y+e[9]*z+e[13])/w)*height/2;
+          ml=Math.min(ml,px); mr=Math.max(mr,px); mt=Math.min(mt,py); mb=Math.max(mb,py);
+        }
+        if (![ml,mt,mr,mb].every(Number.isFinite)) continue;
+        projectedCache.set(m,[ml,mt,mr,mb]);
+        l=Math.min(l,ml); top=Math.min(top,mt); r=Math.max(r,mr); bottom=Math.max(bottom,mb);
+      }
+      if (![l,top,r,bottom].every(Number.isFinite)) return null;
+      // Subpixel geometry; the native window follows it smoothly.
+      const grid = 0.5;
+      l=Math.max(0,Math.floor((l-pad)/grid)*grid); top=Math.max(0,Math.floor((top-pad)/grid)*grid);
+      r=Math.min(width,Math.ceil((r+pad)/grid)*grid); bottom=Math.min(height,Math.ceil((bottom+pad)/grid)*grid);
+      return r>l && bottom>top ? [l/width,top/height,(r-l)/width,(bottom-top)/height] : null;
+    }
+    const head = projected(cat.petMeshes, 0.75);
+    if (!head) return;
+    // Head accessories and whiskers occupy real space too. Keep the head
+    // anchor separate so wide whiskers do not move the preferred position.
+    const headMeshes = [];
+    cat.head.traverseVisible(m => { if (m.isMesh) headMeshes.push(m); });
+    // A single head AABB also reserves the empty corners beside the ears.
+    // Use conservative horizontal strips of individual mesh bounds instead.
+    const parts = [...new Set([...headMeshes, ...cat.petMeshes])]
+      .map(m => projected([m], 1.25)).filter(Boolean);
+    const blocks = [];
+    if (parts.length) {
+      const top = Math.min(...parts.map(b => b[1]));
+      const bottom = Math.max(...parts.map(b => b[1]+b[3]));
+      for(let i=0;i<4;i++) {
+        const y0=top+(bottom-top)*i/4, y1=top+(bottom-top)*(i+1)/4;
+        const hits=parts.filter(b=>b[1]<y1 && b[1]+b[3]>y0);
+        if(!hits.length) continue;
+        const l=Math.min(...hits.map(b=>b[0])), r=Math.max(...hits.map(b=>b[0]+b[2]));
+        blocks.push([l,y0,r-l,y1-y0]);
+      }
+    } else blocks.push(head);
+    const body = cat.dragMeshes || [];
+    blocks.push(...body.map(m => projected([m], 2)).filter(Boolean));
+    // Keep the keyboard, mouse and other desk props clear. This narrow lower
+    // band does not reserve the large empty upper portion of the panel.
+    blocks.push([0, 0.76, 1, 0.24]);
+    const geometry = {head, blocks};
+    const key = JSON.stringify(geometry);
+    if (force || key !== feedbackGeometryKey) {
+      feedbackGeometryKey = key;
+      post({feedbackGeometry:geometry});
+    }
+  }
+  function publishFeedback(channel, tex, ttl, plain = false) {
+    if (!hasNativeFeedback()) return false;
+    try {
+      const canvas = tex.image;
+      if (!canvas || typeof canvas.toDataURL !== 'function' || !window.innerWidth) return false;
+      const px = feedbackPixelsPerWorldUnit();
+      const factor = plain ? Math.min(0.36/canvas.height, (window.innerWidth*0.44)/(px*canvas.width))*px : 0.60/174*px;
+      const png = canvas.toDataURL('image/png').split(',')[1];
+      reportFeedbackGeometry(true);
+      post({feedbackOverlay:{channel,png,widthRatio:canvas.width*factor/window.innerWidth,heightRatio:canvas.height*factor/window.innerWidth,ttl:Number.isFinite(ttl)?Math.max(0.05,ttl):-1}});
+      return true;
+    } catch (_) { return false; }
+  }
+  function publishSystem(b) {
+    b.sprite.visible = !publishFeedback('system',b.sprite.material.map,b.expires-now());
+  }
+  function publishSpeech(b) {
+    b.sprite.visible = !publishFeedback('activity',b.sprite.material.map,b.t0+b.dur-now(),!b.activity);
+  }
+  function clearClipboardFeedback() {
+    clipboardFeedback=null;
+    hideNativeFeedback('clipboard');
+  }
+  function renderClipboardFeedback() {
+    if (!clipboardFeedback || now() >= clipboardFeedback.expires) return;
+    const b=clipboardFeedback;
+    const {tex}=feedbackTexture(b.message,b.kind,null,null,'center');
+    publishFeedback('clipboard',tex,b.expires-now());
+    tex.dispose();
+  }
+  function showClipboardFeedback(message,kind) {
+    if (opts.privacy || !opts.persist || !message) return;
+    clipboardFeedback={message,kind,expires:now()+1.2};
+    renderClipboardFeedback();
+    S.busyUntil=Math.max(S.busyUntil,now()+1.3);
+  }
+
+  function clearSystemBubble() {
+    if (!systemBubble) return;
+    hideNativeFeedback('system');
+    scene.remove(systemBubble.sprite);
+    systemBubble.sprite.material.map.dispose();
+    systemBubble.sprite.material.dispose();
+    systemBubble = null;
+  }
+
+  // Genuine SF Symbols provided by NSImage on the host Mac.
+  // Tint their original alpha masks to match the monochrome cat palette.
+  const feedbackIcons = new Map();
+  const voiceKinds = new Set(['voice','siri','voicePending','siriPending','voiceFailed','voiceUnknown','voiceEnded','siriEnded','siriFailed']);
+  function drawFeedbackIcon(g, kind, x, y, size) {
+    const image = feedbackIcons.get(kind);
+    if (image) { g.drawImage(image, x, y, size, size); return; }
+    // Never silently substitute an unrelated icon for a failed microphone.
+    const mic = feedbackIcons.get('voice');
+    if ((kind === 'voiceFailed' || kind === 'voiceUnknown' || kind === 'voiceEnded') && mic) {
+      g.drawImage(mic,x,y,size,size);
+      g.save();g.strokeStyle='#252522';g.lineWidth=6;g.lineCap='round';
+      g.beginPath();g.moveTo(x+10,y+10);g.lineTo(x+size-10,y+size-10);g.stroke();g.restore();
+    } else if (feedbackIcons.has('system')) g.drawImage(feedbackIcons.get('system'),x,y,size,size);
+  }
+  function redrawFeedbackIcon(kind) {
+    if (systemBubble && (systemBubble.icon === kind || kind === 'system' || (kind === 'voice' && ['voiceFailed','voiceUnknown','voiceEnded'].includes(systemBubble.icon)))) {
+      const b = systemBubble;
+      const {tex,aspect,height} = feedbackTexture(b.message,b.icon,b.value,b.detail,true);
+      b.sprite.material.map.dispose(); b.sprite.material.map=tex;
+      b.sprite.material.needsUpdate=true; b.aspect=aspect; b.textureHeight=height;
+      publishSystem(b);
+    }
+    if (bubble?.activity && (bubble.icon === kind || kind === 'system')) {
+      const b = bubble;
+      const {tex,aspect,height} = feedbackTexture(b.message,b.icon,null,null,false);
+      b.sprite.material.map.dispose(); b.sprite.material.map=tex;
+      b.sprite.material.needsUpdate=true; b.aspect=aspect; b.textureHeight=height;
+      publishSpeech(b);
+    }
+    if (clipboardFeedback && (clipboardFeedback.kind === kind || kind === 'system')) renderClipboardFeedback();
+  }
+  function installFeedbackSymbols(catalog) {
+    for (const [kind, uri] of Object.entries(catalog || {})) {
+      if (typeof uri !== 'string' || !(uri.startsWith('data:image/png;base64,') || (kind.startsWith('siri') && uri.startsWith('data:image/svg+xml;base64,')))) continue;
+      const img = new Image();
+      img.onload = () => {
+        const c = document.createElement('canvas'); c.width=96; c.height=96;
+        const g = c.getContext('2d');
+        // Measure visible pixels, not the SF Symbol's typographic bounding box.
+        const raw=document.createElement('canvas'); raw.width=192; raw.height=192;
+        const rg=raw.getContext('2d',{willReadFrequently:true});
+        const ratio=Math.min(192/Math.max(img.naturalWidth,1),192/Math.max(img.naturalHeight,1));
+        const iw=img.naturalWidth*ratio,ih=img.naturalHeight*ratio;
+        rg.drawImage(img,(192-iw)/2,(192-ih)/2,iw,ih);
+        const pixels=rg.getImageData(0,0,192,192).data;
+        let l=192,r=-1,t=192,b=-1;
+        for(let y=0;y<192;y++) for(let x=0;x<192;x++) if(pixels[(y*192+x)*4+3]>24){
+          l=Math.min(l,x);r=Math.max(r,x);t=Math.min(t,y);b=Math.max(b,y);
+        }
+        if(r<l || b<t) return;
+        const sw=r-l+1,sh=b-t+1;
+        const scale=88/Math.max(sw,sh);
+        const dw=sw*scale,dh=sh*scale;
+        g.drawImage(raw,l,t,sw,sh,(96-dw)/2,(96-dh)/2,dw,dh);
+        if (catalog[kind + ':color'] !== '1') { g.globalCompositeOperation='source-in'; g.fillStyle='#252522'; g.fillRect(0,0,96,96); }
+        feedbackIcons.set(kind,c); redrawFeedbackIcon(kind);
+      };
+      img.src=uri;
+    }
+  }
+
+  function feedbackPixelsPerWorldUnit() {
+    const a=screen(V(0,0,0),V()), b=screen(V(1,0,0),V());
+    return Math.max(1,Math.abs(b.x-a.x));
+  }
+  function feedbackTexture(message, kind, value = null, detail = null, left = true) {
+    const canvas = document.createElement('canvas');
+    const g = canvas.getContext('2d');
+    const hasValue = typeof value === 'number' && Number.isFinite(value);
+    const font = '600 42px "PingFang SC", sans-serif';
+    const small = '500 34px "PingFang SC", sans-serif';
+    // Fixed font and icon size. All labels are single-line; only a very long
+    // application/display name is ellipsized at the physical viewport limit.
+    function singleLine(value,typeface) {
+      const text=String(value ?? '').replace(/\s+/g,' ').trim();
+      g.font=typeface;
+      const limit=Math.max(260,Math.floor((window.innerWidth-16)/(feedbackPixelsPerWorldUnit()*0.60/174))-58);
+      if(hasNativeFeedback() || g.measureText(text).width<=limit) return text;
+      const chars=Array.from(text);
+      while(chars.length && g.measureText(chars.join('')+'…').width>limit) chars.pop();
+      return chars.join('')+'…';
+    }
+    const text=singleLine(message,font), caption=singleLine(detail,small);
+    g.font=font;const textWidth=g.measureText(text).width;
+    g.font=small;const detailWidth=g.measureText(caption).width;
+    canvas.width=Math.max(hasValue?300:184,Math.ceil(Math.max(textWidth,detailWidth))+58);
+    canvas.height=174+(hasValue?64:0)+(caption?42:0);
+    const w=canvas.width, h=canvas.height, bottom=h-27, tail=left==='center'?w/2:left?w-46:46;
+    g.fillStyle='#fbfaf3';g.strokeStyle='#1d1d1b';g.lineWidth=5;g.lineJoin='round';
+    g.beginPath();g.roundRect(7,7,w-14,bottom-7,30);g.fill();g.stroke();
+    g.beginPath();g.moveTo(tail-17,bottom-1);g.lineTo(tail+(left==='center'?0:left?12:-12),h-4);g.lineTo(tail+18,bottom-1);g.fill();g.stroke();
+    g.fillRect(tail-15,bottom-5,32,8);
+    g.font=font;g.fillStyle='#1d1d1b';g.textAlign='center';g.textBaseline='middle';
+    g.fillText(text,w/2,41);
+    drawFeedbackIcon(g,kind,w/2-32,66,64);
+    let y=134;
+    if(hasValue){
+      const percent=Math.max(0,Math.min(100,Math.round(value)));
+      const barX=25,barW=w-50;
+      g.fillStyle='#d9d9d2';g.beginPath();g.roundRect(barX,y,barW,12,6);g.fill();
+      if(percent>0){g.fillStyle='#30312e';g.beginPath();g.roundRect(barX,y,barW*percent/100,12,Math.min(6,barW*percent/200));g.fill();}
+      g.font=font;g.fillStyle='#252522';g.fillText(percent+'%',w/2,y+38);y+=64;
+    }
+    if(caption){g.font=small;g.fillStyle='#555650';g.fillText(caption,w/2,y+16);}
+    const tex=new THREE.CanvasTexture(canvas);tex.anisotropy=4;
+    return {tex,aspect:w/h,height:h};
+  }
+
+  function showSystemBubble(message, kind = 'system', persistent = false, value = null, detail = null) {
+    if (opts.privacy || !opts.persist || !message) return;
+    const icon = kind === 'voice' && String(message).includes('Siri') ? 'siri' : kind;
+    const family = ['volume','volumeDown','volumeUp','muted'].includes(kind) ? 'audio' : ['brightness','brightnessDown'].includes(kind) ? 'brightness' : voiceKinds.has(kind) ? 'voice' : kind;
+    const {tex,aspect,height}=feedbackTexture(message,icon,value,detail,true);
+    const t=now();
+    if(systemBubble && systemBubble.family === family){
+      // Preserve the sprite and animation during rapid adjustments.
+      systemBubble.sprite.material.map.dispose();systemBubble.sprite.material.map=tex;
+      systemBubble.sprite.material.needsUpdate=true;systemBubble.aspect=aspect;systemBubble.textureHeight=height;
+      systemBubble.expires=persistent?Infinity:t+2.3;systemBubble.kind=kind;
+      Object.assign(systemBubble,{message,icon,value,detail});
+      publishSystem(systemBubble);
+      return;
+    }
+    clearSystemBubble();
+    const sprite=new THREE.Sprite(new THREE.SpriteMaterial({map:tex,depthTest:false,transparent:true,opacity:0}));
+    sprite.renderOrder=47;scene.add(sprite);
+    systemBubble={sprite,aspect,textureHeight:height,t0:t,expires:persistent?Infinity:t+2.3,kind,family,message,icon,value,detail};
+    publishSystem(systemBubble);
+    P.pitch.kick(kind==='voice'?0.12:0.22);S.busyUntil=Math.max(S.busyUntil,t+2.4);
+  }
+
+  function updateSystemBubble(t) {
+    if (!systemBubble && !opts.privacy && opts.persist) {
+      if (voiceFeedback) showSystemBubble(voiceFeedback, 'voice', true);
+      else if (spotlightFeedback) showSystemBubble('聚焦搜索', 'spotlight', true);
+    }
+    if (!systemBubble) return;
+
+    const b = systemBubble;
+    const age = t - b.t0;
+
+    if (opts.privacy || !opts.persist || t > b.expires) {
+      clearSystemBubble();
+      return;
+    }
+
+    // A fixed world-unit per texture pixel: extra rows enlarge the card,
+    // never reduce the title or symbol. 174 px was the original single-row card.
+    const h = 0.60 * (b.textureHeight || 174) / 174;
+
+    cat.head.getWorldPosition(b.sprite.position);
+
+    b.sprite.position.add(
+      V(-0.24 - h * b.aspect / 2, 0.76 + (h - 0.60) / 2, 0.2)
+    );
+
+    const grow = 0.85 + 0.15 * smooth(0, 0.16, age);
+
+    b.sprite.scale.set(
+      h * b.aspect * grow,
+      h * grow,
+      1
+    );
+
+    screen(b.sprite.position, tmp2);
+
+    const px=feedbackPixelsPerWorldUnit();
+    const halfW=h*b.aspect*px/2, halfH=h*px/2;
+    const targetX=Math.max(6+halfW,Math.min(window.innerWidth-6-halfW,tmp2.x));
+    b.sprite.position.x+=(targetX-tmp2.x)/px;
+    screen(b.sprite.position,tmp2);
+    const top=6-(tmp2.y-halfH);
+    if(top>0)b.sprite.position.y-=top/px;
+
+    b.sprite.material.opacity =
+      smooth(0, 0.12, age) *
+      (Number.isFinite(b.expires) ? 1 - smooth(b.expires - 0.3, b.expires, t) : 1);
+
+    S.busyUntil = Math.max(S.busyUntil, t + 0.25);
+  }
+
+  const activityBubbleQueue = [];
+
+  function drainActivityBubbles() {
+
+    if (opts.privacy || !opts.persist) {
+
+      activityBubbleQueue.length = 0;
+
+      return;
+    }
+
+    const t = now();
+
+    while (
+      activityBubbleQueue.length &&
+      t - activityBubbleQueue[0].time > 7
+    ) {
+      activityBubbleQueue.shift();
+    }
+
+    if (!activityBubbleQueue.length || bubble) {
+      return;
+    }
+
+    const item = activityBubbleQueue.shift();
+
+    say(
+      item.text,
+      item.text.startsWith('切换到 ') ? 1.7 : 2.2,
+      true
+    );
+  }
+
+  function enqueueActivityBubble(message, priority = false) {
+
+    if (
+      opts.privacy ||
+      !opts.persist ||
+      typeof message !== 'string'
+    ) {
+      return;
+    }
+
+    const text = Array.from(message.trim())
+      .slice(0, 36)
+      .join('');
+
+    if (!text) return;
+
+    const t = now();
+
+    if (priority) {
+
+      // Prevent an identical event already in the
+      // queue from appearing a second time.
+      for (
+        let i = activityBubbleQueue.length - 1;
+        i >= 0;
+        i--
+      ) {
+
+        if (activityBubbleQueue[i].text === text) {
+
+          activityBubbleQueue.splice(i, 1);
+        }
+      }
+
+      // Show immediately instead of waiting
+      // for the previous speech bubble.
+      say(text, 1.8, true);
+
+      S.busyUntil = Math.max(
+        S.busyUntil,
+        t + 2
+      );
+
+      return;
+    }
+
+    if (text.startsWith('切换到 ')) {
+
+      // When switching rapidly, keep only the newest
+      // pending foreground destination.
+
+      for (
+        let i = activityBubbleQueue.length - 1;
+        i >= 0;
+        i--
+      ) {
+
+        if (
+          activityBubbleQueue[i].text
+            .startsWith('切换到 ')
+        ) {
+
+          activityBubbleQueue.splice(i, 1);
+        }
+      }
+    }
+
+    if (activityBubbleQueue.some(
+      item => item.text === text
+    )) {
+      return;
+    }
+
+    activityBubbleQueue.push({
+      text,
+      time: t
+    });
+
+    // Bound the queue so old notifications never
+    // continue appearing long after an action.
+
+    while (activityBubbleQueue.length > 5) {
+
+      activityBubbleQueue.shift();
+    }
+
+    S.busyUntil = Math.max(
+      S.busyUntil,
+      t + 2.5
+    );
+
+    drainActivityBubbles();
+  }
+
+
+  function clearSpeechBubble() {
+
+    if (!bubble) return;
+
+    hideNativeFeedback('activity');
+    scene.remove(bubble.sprite);
+
+    if (bubble.activity) {
+      bubble.sprite.material.map?.dispose();
+    }
+
+    bubble.sprite.material.dispose();
+
+    bubble = null;
+  }
+
+  function say(text, dur = 2.6, activity = false) {
+
+    clearSpeechBubble();
+
+    const icon = /关闭|退出|结束运行/.test(text) ? 'close' : /切换/.test(text) ? 'switch' : /文件夹|文件/.test(text) ? 'folder' : 'window';
+    const { tex, aspect, height } = activity ? feedbackTexture(text, icon, null, null, false) : K.bubbleTexture(text, true);
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
     sprite.renderOrder = 46;
     scene.add(sprite);
-    bubble = { sprite, aspect, t0: now(), dur };
+    bubble = { sprite, aspect, textureHeight:height, t0: now(), dur, activity, icon, message:text };
+    publishSpeech(bubble);
     S.busyUntil = Math.max(S.busyUntil, now() + 0.6);
   }
 
@@ -875,6 +1398,8 @@
     return null;
   }
 
+  const PAD_AIM = { toes: V(0, 0, 1), top: V(0, 1, 0) };
+
   // Where a paw rests: hanging over the far edge of the keyboard, or on the desk without one.
   function restPaw(paw, out) {
     const arm = cat.arms[paw.side < 0 ? 0 : 1];
@@ -920,8 +1445,10 @@
         ? K.trackpadProp.top(tmp)
         : mouseProp.top(tmp);
 
-      if (S.pointerDevice === 'trackpad' && S.mouseDown) {
-        target.y -= 0.012;
+      if (S.pointerDevice === 'trackpad') {
+        if (S.mouseDown) target.y -= 0.006;
+        // Keep the paw flat on the pad, rather than twisting the wrist toward each new point.
+        paw.aimWant = PAD_AIM;
       }
       hz = t - S.lastMouse < 0.05 || S.mouseDown ? 9 : 6;
       damping = 0.9;
@@ -1165,7 +1692,7 @@
     keyboard.update(dt);
     mouseProp.update(dt, S.mouseDown && S.pointerDevice !== 'trackpad');
 
-    if (K.trackpadProp && t - S.lastMouse > 0.15) {
+    if (K.trackpadProp && !S.rawPadActive && !S.rawPadSeen && t - S.lastMouse > 0.15) {
       K.trackpadProp.offset.multiplyScalar(Math.exp(-dt * 4));
     }
     updateCup(t, dt);
@@ -1393,9 +1920,15 @@
     const push = sc && sc.kind === 'push' ? beatOf(sc, t) : null;
     // Reaching for the cup counts from the lift until it has watched the cup go.
     const pushing = push && sc.raised && ['reach', 'hover', 'tap', 'check', 'shove', 'caught', 'watch'].includes(push.b.kind);
-    if (mousing(t) || pushing) {
-      // Reaching left for the mouse: chest over to the left, a little forward. The arm does most
-      // of the reaching; leaning further would tip the collar and bib off the chest.
+    const padPose = mousing(t) && S.pointerDevice === 'trackpad' && K.trackpadProp &&
+      !pushing && !S.scene && !S.lying && P.lie.x < 0.15;
+    if (padPose) {
+      // Move the shoulder toward the real contact instead of lengthening the foreleg.
+      const contact = K.trackpadProp.top(tmp2);
+      shift = clamp((contact.x - cat.home.x + 0.27) * 0.64, -0.78, -0.35);
+      hunch = clamp((contact.z - 0.27) * 0.58, 0.24, 0.55);
+      squash = 0.18;
+    } else if (mousing(t) || pushing) {
       shift = (paws.L.pos.x - cat.home.x + 0.3) * 0.45;
       hunch = 0.1;
       squash = 0.07;
@@ -1470,6 +2003,7 @@
     const caught = push && push.b.kind === 'caught';
     const innocent = push && push.b.kind === 'innocent';
     if (S.purr > 0.6) squash += 0.015 * Math.sin(S.breath * Math.PI * 4);
+    P.padLean.step(padPose ? 1 : 0, dt);
     P.shift.step(shift, dt);
     P.hunch.step(hunch, dt);
     P.squash.step(squash, dt);
@@ -1482,6 +2016,11 @@
     // a lying cat's.
     const L = LIE[S.lieAt], melt = clamp(P.melt.x, 0, 1), st = poseNow(L, melt, clamp(P.doze.x, 0, 1), !!(S.lying && S.lying.calm));
     cat.body.position.copy(cat.home);
+    // Shift the seat just a little while the chest leans. The paws still target
+    // the full physical surface and the rest of the body follows naturally.
+    const padWeight = clamp(P.padLean.x, 0, 1) * (1 - clamp(lie, 0, 1));
+    cat.body.position.x -= 0.12 * padWeight;
+    cat.body.position.z += 0.06 * padWeight;
     cat.body.position.x += (S.purr > 0.3 ? Math.sin(t * 150) * 0.003 * S.purr : 0);
     cat.lying.amount = clamp(lie, 0, 1.08);
     // Cross while lying, the tail comes down off the back onto the desk beside the rump and
@@ -1723,14 +2262,20 @@
 
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i], age = t - p.t0;
-      if (!p.key.down && p.upAt === null) p.upAt = t;
+      if (p.dictation || p.capsLockState) {
+        p.upAt = null;
+      } else if (!p.key.down && p.upAt === null) {
+        p.upAt = t;
+      }
       const fade = p.upAt === null ? 1 : clamp(1 - (t - p.upAt - 0.35) / 0.3, 0, 1);
       const pop = 0.6 + 0.4 * Math.min(1, age / 0.12);
       const h = 0.27 * pop;
       p.sprite.scale.set(h * p.sprite.userData.aspect, h, 1);
       p.sprite.position.copy(p.sprite.userData.base).add(V(0, 0.22 + 0.14 * smooth(0, 0.25, age), 0));
       keepPopupInsideViewport(p.sprite);
-      p.sprite.material.opacity = fade;
+      p.sprite.material.opacity =
+        fade * (p.capsPending ? 0.55 : 1);
+
       if (fade <= 0) { scene.remove(p.sprite); popups.splice(i, 1); }
     }
 
@@ -1759,17 +2304,25 @@
 
     if (bubble) {
       const age = t - bubble.t0;
-      cat.head.getWorldPosition(bubble.sprite.position).add(V(0.66, 0.6, 0.2));
-      const h = 0.36 * (0.7 + 0.3 * smooth(0, 0.15, age));
+      const maxH = bubble.activity ? 0.60*(bubble.textureHeight || 174)/174 : Math.min(0.36,(window.innerWidth*0.44)/(95*bubble.aspect));
+      const h = maxH * (0.7 + 0.3 * smooth(0, 0.15, age));
+      cat.head.getWorldPosition(bubble.sprite.position).add(V(0.20 + h * bubble.aspect / 2, bubble.activity ? 0.76+(h-0.60)/2 : 0.65, 0.2));
       bubble.sprite.scale.set(h * bubble.aspect, h, 1);
       // Keep it inside the window: a long line shifts left.
       screen(bubble.sprite.position, tmp2);
-      const over = tmp2.x + h * bubble.aspect * 0.5 * 95 - window.innerWidth + 6;
-      if (over > 0) bubble.sprite.position.x -= over / 95;
+      const px=bubble.activity?feedbackPixelsPerWorldUnit():95;
+      const halfW=h*bubble.aspect*px/2;
+      const over=tmp2.x+halfW-window.innerWidth+6;
+      if(over>0)bubble.sprite.position.x-=over/px;
+      if(bubble.activity){screen(bubble.sprite.position,tmp2);const under=6-(tmp2.x-halfW);if(under>0)bubble.sprite.position.x+=under/px;const top=6-(tmp2.y-h*px/2);if(top>0)bubble.sprite.position.y-=top/px;}
       bubble.sprite.material.opacity = 1 - smooth(bubble.dur - 0.3, bubble.dur, age);
-      if (age > bubble.dur) { scene.remove(bubble.sprite); bubble = null; }
+      if (age > bubble.dur) clearSpeechBubble();
       else S.busyUntil = Math.max(S.busyUntil, t + 0.3);
     }
+
+    updateSystemBubble(t);
+    if(clipboardFeedback && t>=clipboardFeedback.expires) clearClipboardFeedback();
+    drainActivityBubbles();
 
     if (S.sleep > 0.7 && t > S.nextZ) {
       S.nextZ = t + 1.3;
@@ -1871,12 +2424,13 @@
     if (frozen !== null) return;
     const t = now();
     const dt = Math.min(0.1, t - last);
-    const busy = t < S.busyUntil || S.rec;
+    const busy = t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
     // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
     if (!busy && ++frame % 3 !== 0) return;
     last = t;
     update(t, dt);
     renderer.render(scene, camera);
+    reportFeedbackGeometry();
     if (S.rec) capture(t);
     if (S.cursor) {
       const hit = hitTest(S.cursor.x, S.cursor.y);
@@ -2026,7 +2580,175 @@
     S.busyUntil = Math.max(S.busyUntil, t + 1);
   }
 
+  function setDictation(on, symbol = null, siri = false, silent = false) {
+    for (let i = popups.length - 1; i >= 0; i--) {
+      const p = popups[i];
+      if (p.dictation || p.code === 'F5') {
+        scene.remove(p.sprite);
+        p.sprite.material.dispose();
+        popups.splice(i, 1);
+      }
+    }
+    const previous = voiceFeedback;
+    voiceFeedback = on && !opts.privacy && opts.persist
+      ? (siri ? '正在使用 Siri' : '正在听写') : null;
+    if (voiceFeedback && voiceFeedback !== previous) {
+      showSystemBubble(voiceFeedback, 'voice', true);
+      wake(now());
+    } else if (!voiceFeedback && previous) {
+      if (systemBubble?.family === 'voice') clearSystemBubble();
+      if (!silent && !opts.privacy) showSystemBubble(previous === '正在使用 Siri' ? 'Siri 语音输入已结束' : '已停止听写', previous === '正在使用 Siri' ? 'siriEnded' : 'voiceEnded');
+    } else if (!voiceFeedback && silent && ['voicePending','siriPending'].includes(systemBubble?.kind)) {
+      clearSystemBubble();
+    }
+  }
+
+
+  const capsLockVisual = {
+    locked: false,
+    longHold: false,
+    symbol: null
+  };
+
+  function renderCapsLockState() {
+
+    const wanted =
+      !opts.privacy &&
+      opts.role !== 'mouse' &&
+      (
+        capsLockVisual.locked ||
+        capsLockVisual.longHold
+      );
+
+    const pending =
+      !capsLockVisual.locked;
+
+    const existing = popups.find(
+      p => p.capsLockState
+    );
+
+    // Avoid recreating textures or restarting animation
+    // when the state has not actually changed.
+    if (
+      wanted &&
+      existing &&
+      existing.capsPending === pending
+    ) {
+      return;
+    }
+
+    for (let i = popups.length - 1; i >= 0; i--) {
+
+      const p = popups[i];
+
+      if (!p.capsLockState) continue;
+
+      scene.remove(p.sprite);
+      p.sprite.material.dispose();
+
+      popups.splice(i, 1);
+    }
+
+    if (!wanted) return;
+
+    const k = keyboard.resolve('CapsLock');
+
+    if (!k) return;
+
+    popup(
+      k,
+      now(),
+      1,
+      '⇪',
+      capsLockVisual.symbol,
+      'CapsLockState'
+    );
+
+    const p = popups[popups.length - 1];
+
+    if (p && p.code === 'CapsLockState') {
+
+      p.capsLockState = true;
+      p.capsPending = pending;
+      p.upAt = null;
+    }
+
+    wake(now());
+  }
+
+  function setCapsLockState(
+    locked,
+    longHold = false,
+    symbol = null
+  ) {
+
+    capsLockVisual.locked = Boolean(locked);
+    capsLockVisual.longHold = Boolean(longHold);
+    capsLockVisual.symbol = symbol;
+
+    renderCapsLockState();
+  }
+
   window.cat = {
+    feedbackSymbols(catalog) { installFeedbackSymbols(catalog); },
+    clipboardActivity(message,kind) { showClipboardFeedback(message,kind); },
+    spotlightActivity(visible, closed = false) {
+      spotlightFeedback = Boolean(visible) && !opts.privacy && opts.persist;
+      if (spotlightFeedback) {
+        if (!voiceFeedback) showSystemBubble('聚焦搜索', 'spotlight', true);
+      } else {
+        if (systemBubble?.family === 'spotlight') clearSystemBubble();
+        if (closed && !voiceFeedback) showSystemBubble('已关闭聚焦', 'spotlight');
+      }
+    },
+    systemActivity(message, kind, value = null, detail = null) {
+      showSystemBubble(message, kind, false, value, detail);
+    },
+
+    activityBubble(message, priority = false) {
+
+      enqueueActivityBubble(
+        message,
+        Boolean(priority)
+      );
+    },
+
+
+    capsLockState(
+      locked,
+      longHold = false,
+      symbol = null
+    ) {
+
+      setCapsLockState(
+        locked,
+        longHold,
+        symbol
+      );
+    },
+
+
+    characterModifiers(
+      shift,
+      caps,
+      chinese = false,
+      shortcut = false
+    ) {
+      shortcutLetterMode = Boolean(shortcut);
+      keyboard.setCharacterModifiers(
+        shift,
+        caps,
+        chinese
+      );
+
+      S.busyUntil = Math.max(
+        S.busyUntil,
+        now() + 0.3
+      );
+    },
+    dictation(on, symbol = null, siri = false, silent = false) {
+      setDictation(on, symbol, siri, silent);
+    },
     clipboardCopy(kind) { clipboardCopy(kind); },
     clipboardPaste() { clipboardPaste(); },
     clipboardClear() { clearClipboardSprite(); },
@@ -2036,20 +2758,46 @@
     mousePopup(kind, label, symbol = null) {
       showMousePopup(kind, label, symbol);
     },
-    key(code, down, symbol = null) { key(code, down, symbol); },
-    mouseMove(dx, dy) {
+    key(code, down, symbol = null, systemFunction = false) { key(code, down, symbol, systemFunction); },
+    physicalMouseMove(dxMM, dyMM) {
+      if (!Number.isFinite(dxMM) || !Number.isFinite(dyMM)) return;
+      mouseProp.physicalMove(dxMM, dyMM);
+      if (S.pointerDevice !== 'mouse') return;
+      const t = now();
+      S.lastMouse = t;
+      S.busyUntil = Math.max(S.busyUntil, t + 0.3);
+      wake(t);
+    },
+    rawTrackpadPosition(x, y, active) {
+      if (!K.trackpadProp || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      const was = S.rawPadActive;
+      S.rawPadActive = !!active;
+      S.rawPadSeen = true;
+      if (!active) { if (was) S.lastMouse = now() - 1.4; return; }
+      const oldX = K.trackpadProp.offset.x, oldZ = K.trackpadProp.offset.z;
+      K.trackpadProp.setContact(x, y);
+      if (S.pointerDevice !== 'trackpad') return;
+      const t = now();
+      if (!was || oldX !== K.trackpadProp.offset.x || oldZ !== K.trackpadProp.offset.z) {
+        S.lastMouse = t;
+        S.busyUntil = Math.max(S.busyUntil, t + 0.3);
+        noteInput('mouse');
+        wake(t);
+      }
+    },
+    mouseMove(dx, dy, nativePhysical = false) {
       const t = now();
       if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
       S.lastMouse = t;
       // Distance travelled, for the pointer speed that makes the cat curious.
       S.moves.push([t, Math.hypot(dx, dy)]);
-      if (S.pointerDevice === 'trackpad' && K.trackpadProp) {
+      if (!nativePhysical && S.pointerDevice === 'trackpad' && K.trackpadProp) {
         const offset = K.trackpadProp.offset;
-        offset.x = clamp(offset.x + dx * 0.002, -0.18, 0.18);
+        offset.x = clamp(offset.x - dx * 0.002, -0.18, 0.18);
         offset.z = clamp(offset.z + dy * 0.002, -0.13, 0.13);
-      } else {
-        mouseProp.kick.x = clamp(mouseProp.kick.x + dx * 0.004, -0.16, 0.16);
-      mouseProp.kick.z = clamp(mouseProp.kick.z + dy * 0.004, -0.12, 0.12);
+      } else if (!nativePhysical) {
+        mouseProp.kick.x = clamp(mouseProp.kick.x - dx * 0.004, -0.16, 0.16);
+        mouseProp.kick.z = clamp(mouseProp.kick.z - dy * 0.004, -0.12, 0.12);
       }
       noteInput('mouse');
       wake(t);
@@ -2093,7 +2841,26 @@
     options(o) {
       const wasPomo = opts.pomodoro;
       Object.assign(opts, o);
-      if (opts.privacy) clearClipboardSprite();
+
+      if (opts.privacy) {
+
+        activityBubbleQueue.length = 0;
+        clearClipboardFeedback();
+        voiceFeedback = null;
+        spotlightFeedback = false;
+        clearSystemBubble();
+
+        if (bubble?.activity) {
+
+          clearSpeechBubble();
+        }
+      }
+
+      renderCapsLockState();
+      if (opts.privacy) {
+        clearClipboardSprite();
+        setDictation(false);
+      }
       // `tune` holds only the settings that differ from the defaults, so start from those.
       if (o.tune) {
         for (const g of TUNING_SCHEMA) for (const it of g.items) TUNING[it.key] = it.key in o.tune ? o.tune[it.key] : it.def;
@@ -2156,7 +2923,7 @@
     // Makes the cat curious for a few seconds (the 调节 window's 试试 button).
     curiousNow(seconds = 3) { const t = now(); S.curiousUntil = t + seconds; S.busyUntil = t + seconds + 1; wake(t); },
     reset() {
-      S.mouseDown = false; S.lastMouse = -100; S.lastKey = -100; S.petting = false; S.petUntil = 0;
+      S.mouseDown = false; S.rawPadActive = false; S.lastMouse = -100; S.lastKey = -100; S.petting = false; S.petUntil = 0;
       S.asleep = false; S.sleep = 0; S.lastInput = now(); S.busyUntil = now() + 2;
       S.strokes = []; S.excite = 0; S.act = null; S.nextAct = now() + 4;
       S.annoy = 0; S.cross = false; S.petStart = -1; S.thumpLift = 0;
@@ -2165,7 +2932,11 @@
       S.purr = 0; S.blinkAskAt = 0; S.nag = null; S.sulkUntil = 0; S.cupFall = null; S.cupBackAt = 0; S.cupV = 0;
       S.workStart = Date.now(); S.keysQuietSince = now();
       if (S.clip) { scene.remove(S.clip.sprite); S.clip = null; }
-      if (bubble) { scene.remove(bubble.sprite); bubble = null; }
+      clearSpeechBubble();
+      clearClipboardFeedback();
+      voiceFeedback = null;
+      spotlightFeedback = false;
+      clearSystemBubble();
       cup.group.position.copy(cup.home); cup.group.rotation.set(0, 0, 0);
       P.cross.set(0); P.desk.set(0); P.curious.set(0); P.lie.set(0); P.tailLie.set(0); S.stop = null; S.play = null; S.nextPlay = 0; P.melt.set(0); P.doze.set(0); S.lying = null; S.dream = null; P.purr.set(0); P.flinch.set(0);
       for (const fx of [...effects, ...zs, ...popups]) scene.remove(fx.sprite);
@@ -2173,7 +2944,9 @@
       zs.length = 0;
       popups.length = 0;
       keyboard.releaseAll();
-      for (const k of ['shift', 'hunch', 'squash', 'yaw', 'roll', 'gazeX', 'gazeY', 'ears', 'hunt']) P[k].set(0);
+
+      renderCapsLockState();
+      for (const k of ['padLean', 'shift', 'hunch', 'squash', 'yaw', 'roll', 'gazeX', 'gazeY', 'ears', 'hunt']) P[k].set(0);
       P.pitch.set(-0.28);
       for (const p of Object.values(paws)) { p.key = null; p.down = false; p.t0 = -100; }
       Object.assign(tailTap, { key: null, t0: -100, down: false, landAt: -100, reach: 0, hover: 0.12 });
@@ -2203,8 +2976,26 @@
   }
 
   if (K.dev) {
-    window.addEventListener('keydown', e => { if (!e.repeat) key(e.code, true); });
-    window.addEventListener('keyup', e => key(e.code, false));
+    window.addEventListener('keydown', e => {
+      shortcutLetterMode =
+        e.ctrlKey || e.altKey || e.metaKey;
+      keyboard.setCharacterModifiers(
+        e.shiftKey,
+        e.getModifierState('CapsLock')
+      );
+
+      if (!e.repeat) key(e.code, true);
+    });
+    window.addEventListener('keyup', e => {
+      shortcutLetterMode =
+        e.ctrlKey || e.altKey || e.metaKey;
+      keyboard.setCharacterModifiers(
+        e.shiftKey,
+        e.getModifierState('CapsLock')
+      );
+
+      key(e.code, false);
+    });
   }
   if (K.devPointer) {
     window.addEventListener('mousemove', e => { window.cat.cursor(e.clientX, e.clientY); window.cat.mouseMove(e.movementX, e.movementY); });

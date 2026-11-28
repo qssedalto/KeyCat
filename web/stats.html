@@ -12,13 +12,14 @@
     font: 13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; -webkit-user-select: none; user-select: none; }
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; margin-bottom: 12px; }
   .top { display: flex; align-items: center; gap: 12px; }
+  .top > div:last-child { flex: 1; min-width: 0; }
   .top img { width: 92px; height: 94px; object-fit: contain; flex: 0 0 auto; }
   .top .placeholder { width: 92px; height: 94px; flex: 0 0 auto; }
   h1 { font-size: 15px; margin: 0 0 4px; }
   .date { color: var(--muted); font-size: 12px; }
   .hero { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 8px; }
   .hero small { font-size: 13px; font-weight: 500; color: var(--muted); margin-left: 4px; }
-  .fish { margin-top: 2px; font-size: 15px; letter-spacing: 1px; min-height: 18px; }
+  .fish { margin-top: 2px; font-size: 15px; letter-spacing: 1px; min-height: 18px; line-height: 1.5; white-space: normal; overflow-wrap: anywhere; word-break: break-all; }
   .hint { color: var(--muted); font-size: 12px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; }
   .stat .v { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -204,6 +205,13 @@
   .fish-history-summary strong { display:block; font-size:22px; font-variant-numeric:tabular-nums; margin-top:3px; }
   .fish-history-filter { display:flex; align-items:center; gap:8px; margin:12px 0; flex-wrap:wrap; }
   .fish-history-filter select { flex:0 1 auto; }
+
+  .hint:empty,
+  .trend-note:empty,
+  .archive-note:empty,
+  #statisticsNotice:empty {
+      display: none !important;
+  }
 </style>
 </head>
 <body>
@@ -211,6 +219,7 @@
   <button data-page="today" class="selected">今日小结</button>
   <button data-page="history">历史趋势</button>
   <button data-page="input">输入详情</button>
+  <button data-page="apps">应用活动</button>
   <button data-page="database">数据库</button>
   <button data-page="achievements">成就</button>
   <button data-page="clipboard">剪贴板</button>
@@ -313,7 +322,7 @@ function render() {
   const s = summary(data);
   document.getElementById('date').textContent = s.date;
   document.getElementById('fishCount').firstChild.textContent = s.fish;
-  document.getElementById('fish').textContent = '🐟'.repeat(Math.min(s.fish, 10)) + (s.fish > 10 ? ' …' : '');
+  document.getElementById('fish').textContent = '🐟'.repeat(s.fish);
   document.getElementById('grid').innerHTML = s.stats.map(([k, v, u]) =>
     `<div class="stat"><div class="v">${v.toLocaleString()} <span class="hint">${u}</span></div><div class="k">${k}</div></div>`).join('');
   document.getElementById('level').textContent = s.level;
@@ -421,6 +430,7 @@ if (new URLSearchParams(location.search).has('demo')) {
 }
 </script>
 <script src="stats-extra.js"></script>
+<script src="stats-apps.js"></script>
 <script src="stats-archive.js"></script>
 <script src="stats-precise.js"></script>
 <script src="stats-fish.js"></script>

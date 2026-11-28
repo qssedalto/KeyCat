@@ -95,10 +95,10 @@ function renderClipboard(state) {
   const root = archiveRoot();
   const settings = card('剪贴板历史 · 本机保存');
   settings.append(archiveToggle('启用剪贴板历史', state.enabled, 'clipboardEnabled'));
-  settings.append(archiveToggle('保存纯文本（上限 1 MB）', state.types?.text, 'clipboardType', {kind:'text'}, !state.enabled));
-  settings.append(archiveToggle('保存文件 URL（不复制文件内容）', state.types?.files, 'clipboardType', {kind:'files'}, !state.enabled));
-  settings.append(archiveToggle('保存图片原始表示（上限 8 MB）', state.types?.image, 'clipboardType', {kind:'image'}, !state.enabled));
-  settings.append(el('div', '开启前请确认隐私风险。文本只保留纯文本表示；文件只记录路径引用；图片按所支持的编码保存。剪贴板内容不上传、不纳入 KeyCat 统计备份。', 'archive-note'));
+  settings.append(archiveToggle('保存纯文本（上限 20 MB）', state.types?.text, 'clipboardType', {kind:'text'}, !state.enabled));
+  settings.append(archiveToggle('保存文件及文件夹（完整原件）', state.types?.files, 'clipboardType', {kind:'files'}, !state.enabled));
+  settings.append(archiveToggle('保存图片原始表示（上限 50 MB）', state.types?.image, 'clipboardType', {kind:'image'}, !state.enabled));
+  settings.append(el('div', '', 'archive-note'));
   const actions = el('div', undefined, 'archive-actions');
   actions.append(archiveButton('删除未收藏', 'clear'), archiveButton('删除全部', 'clearAll'));
   settings.append(actions); root.append(settings);
@@ -118,7 +118,7 @@ function renderClipboard(state) {
     for (const row of items) {
       const item = el('div', undefined, 'archive-milestone');
       const header = el('div', undefined, 'archive-header');
-      const label = ({text:'文字',files:'文件引用',image:'图片'})[row.kind] || row.kind;
+      const label = row.kind === 'files' ? (row.fileArchivePartial ? '部分文件原件' : (row.fileArchived ? '文件原件' : '文件路径（未归档）')) : (({text:'文字',image:'图片'})[row.kind] || row.kind);
       header.append(el('b', (row.favorite ? '★ ' : '') + label), el('span', formatExactTime(row.time), 'hint'));
       const buttons = el('div', undefined, 'archive-actions');
       buttons.append(archiveButton('再次复制', 'recopy', {id:row.id}), archiveButton(row.favorite ? '取消收藏' : '收藏', 'favorite', {id:row.id}), archiveButton('删除', 'delete', {id:row.id}));
@@ -130,7 +130,10 @@ function renderClipboard(state) {
   search.oninput = () => { clipSearch = search.value; renderRows(); };
   type.onchange = () => { clipFilter = type.value; renderRows(); };
   filter.append(search,type); list.append(filter,results); root.append(list); renderRows();
-  archiveNotice((state.message ? state.message + ' · ' : '') + '未收藏记录最多保留 100 条、30 天；收藏最多 50 条。搜索仅匹配预览。关闭监听不会自动删除已有记录。');
+  archiveNotice(
+    state.message && state.message !== '已保存到本地历史'
+      ? state.message : ''
+  );
 }
 
 function renderBackup(state) {

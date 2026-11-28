@@ -87,7 +87,92 @@
     mint: { tops: ['#eef8f2', '#c9e8d9', '#72c3a1'], sides: ['#d4ebdf', '#aed6c4', '#55a585'], case: '#2f4a40', plate: '#375449' },
   };
   const HIT = new THREE.Color('#b9d84f');
+
   const keys = new Map();
+
+  let characterShift = false;
+  let characterCaps = false;
+  let characterChinese = false;
+
+  const chinesePunctuation = {
+    "`": "·",
+    "~": "～",
+    "!": "！",
+    "$": "¥",
+    "^": "……",
+    "(": "（",
+    ")": "）",
+    "_": "——",
+    "[": "【",
+    "]": "】",
+    "{": "「",
+    "}": "」",
+    "\\": "、",
+    "|": "｜",
+    ";": "；",
+    ":": "：",
+    "'": "‘",
+    "\"": "“",
+    ",": "，",
+    ".": "。",
+    "<": "《",
+    ">": "》",
+    "?": "？"
+};
+
+  const shiftedLabels = {
+    Backquote: '~',
+    Digit1: '!',
+    Digit2: '@',
+    Digit3: '#',
+    Digit4: '$',
+    Digit5: '%',
+    Digit6: '^',
+    Digit7: '&',
+    Digit8: '*',
+    Digit9: '(',
+    Digit0: ')',
+    Minus: '_',
+    Equal: '+',
+    BracketLeft: '{',
+    BracketRight: '}',
+    Backslash: '|',
+    Semicolon: ':',
+    Quote: '"',
+    Comma: '<',
+    Period: '>',
+    Slash: '?'
+  };
+
+  function characterLabel(code, base) {
+    if (/^Key[A-Z]$/.test(code)) {
+      const upper = characterShift !== characterCaps;
+
+      return upper
+        ? base.toUpperCase()
+        : base.toLowerCase();
+    }
+
+    const value =
+      characterShift &&
+      Object.prototype.hasOwnProperty.call(
+        shiftedLabels, code
+      )
+        ? shiftedLabels[code]
+        : base;
+
+    if (
+      characterChinese &&
+      Object.prototype.hasOwnProperty.call(
+        chinesePunctuation, value
+      )
+    ) {
+      return chinesePunctuation[value];
+    }
+
+    return value;
+  }
+
   ROWS.forEach((row, r) => {
     let u = 0;
     for (const [code, width, label, kind = 'base'] of row) {
@@ -105,13 +190,45 @@
       dot.position.set(0, CAP_H + 0.001, -CAP * 0.36);
       holder.add(cap, dot);
       board.add(holder);
-      keys.set(code, { code, label, holder, top, base: COLORS[kind], x, z, down: false, glow: 0, depth: 0, weight: 0 });
+      keys.set(code, { code,
+        label: characterLabel(code, label),
+        baseLabel: label,
+        holder, top, base: COLORS[kind], x, z, down: false, glow: 0, depth: 0, weight: 0 });
     }
   });
 
   const world = new THREE.Vector3();
   K.keyboard = {
     group: board,
+
+    setCharacterModifiers(
+      shift,
+      caps,
+      chinese = characterChinese
+    ) {
+      shift = Boolean(shift);
+      caps = Boolean(caps);
+      chinese = Boolean(chinese);
+
+      if (
+        characterShift === shift &&
+        characterCaps === caps &&
+        characterChinese === chinese
+      ) {
+        return;
+      }
+
+      characterShift = shift;
+      characterCaps = caps;
+      characterChinese = chinese;
+
+      for (const key of keys.values()) {
+        key.label = characterLabel(
+          key.code,
+          key.baseLabel
+        );
+      }
+    },
     releaseAll() { for (const key of keys.values()) { key.down = false; key.weight = 0; } },
     // A cat lying on the board pushes the keys under it in a little, without lighting them up:
     // every key within `half` of world x `cx` (`half` 0 lets them all back up), and any key under
@@ -165,7 +282,9 @@
   // (towards the viewer, the way the cat holds it), palm hump at the back under the cat's paw,
   // a dark sticker outline, and a cable trailing off to the side.
   const mouse = new THREE.Group();
-  const MOUSE_HOME = V(-1.30, 0.02, 0.66);
+  const MOUSE_HOME = V(-1.30, 0.02, 0.33);
+  // Leave a clear gap to the trackpad in front and the cup behind.
+  const MOUSE_Z_MIN = -0.12, MOUSE_Z_MAX = 0.15;
   mouse.position.copy(MOUSE_HOME);
   // How far the mouse may slide right before its outline (0.19 from its centre, click squash
   // included) would touch the keyboard's cream edge.
@@ -235,16 +354,27 @@
     hitMeshes: [dome],
     offset: V(0, 0, 0),
     kick: V(0, 0, 0),
+    physical: false,
+    physicalMove(dxMM, dyMM) {
+      if (!this.physical) { this.kick.copy(this.offset); this.physical = true; }
+      const scale = 2 * MW / 84.3;
+      this.kick.x = K.clamp(this.kick.x - dxMM * scale, -0.22, Math.max(0, MOUSE_ROOM));
+      this.kick.z = K.clamp(this.kick.z - dyMM * scale, MOUSE_Z_MIN, MOUSE_Z_MAX);
+    },
     pressed: 0,
     rippleAge: 1,
     flat: true,
     // The disc follows the real mouse with a little lag and slides back home when let go.
     follow: new K.Spring(V(0, 0, 0), 4, 0.75),
     update(dt, down) {
-      this.kick.multiplyScalar(1 - K.approach(3, dt));
+      if (!this.physical) this.kick.multiplyScalar(1 - K.approach(3, dt));
       this.offset.copy(this.follow.step(this.kick, dt));
       // Rightward travel eases off as it nears the keyboard instead of running into it.
-      if (this.offset.x > 0) this.offset.x = MOUSE_ROOM * Math.tanh(this.offset.x / MOUSE_ROOM);
+      if (!this.physical && this.offset.x > 0) this.offset.x = MOUSE_ROOM * Math.tanh(this.offset.x / MOUSE_ROOM);
+      if (this.physical) {
+        this.offset.x = K.clamp(this.offset.x, -0.22, Math.max(0, MOUSE_ROOM));
+      }
+      this.offset.z = K.clamp(this.offset.z, MOUSE_Z_MIN, MOUSE_Z_MAX);
       mouse.position.copy(MOUSE_HOME).add(this.offset);
       this.pressed += ((down ? 1 : 0) - this.pressed) * K.approach(30, dt);
       buttonMat.opacity = this.pressed;
@@ -306,7 +436,7 @@
   const PAD_FRONT = PAD_W * 4.9 / 160;
   const PAD_REAR = PAD_W * 10.9 / 160;
 
-  const TRACKPAD_HOME = V(-1.30, 0.02, 1.34);
+  const TRACKPAD_HOME = V(-1.30, 0.02, 0.95);
   trackpad.position.copy(TRACKPAD_HOME);
   trackpad.rotation.set(0, 0, 0);
 
@@ -374,25 +504,29 @@
     home: TRACKPAD_HOME,
     hitMeshes: [padSurface],
     offset: V(0, 0, 0),
+    setContact(x, y) {
+      this.offset.set((0.5 - K.clamp(x, 0, 1)) * (PAD_W - 0.008), 0,
+                      (K.clamp(y, 0, 1) - 0.5) * (PAD_D - 0.008));
+    },
 
     top(out) {
       trackpad.updateMatrixWorld(true);
 
       const x = K.clamp(
         this.offset.x,
-        -PAD_W * 0.38,
-        PAD_W * 0.38
+        -(PAD_W - 0.008) / 2,
+        (PAD_W - 0.008) / 2
       );
 
       const z = K.clamp(
         this.offset.z,
-        -PAD_D * 0.38,
-        PAD_D * 0.38
+        -(PAD_D - 0.008) / 2,
+        (PAD_D - 0.008) / 2
       );
 
       return out.set(
         x,
-        padHeight(z) + 0.012,
+        padHeight(z) + 0.039,
         z
       ).applyMatrix4(trackpad.matrixWorld);
     },

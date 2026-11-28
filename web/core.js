@@ -396,9 +396,9 @@ const K = {};
 
   // A speech bubble for what the cat says ("喵?", "休息一下吧"), its tail at the bottom left
   // pointing back at the head. Sized to the text.
-  K.bubbleTexture = text => {
+  K.bubbleTexture = (text, cache = true) => {
     const key = 'bubble:' + text;
-    if (labelCache.has(key)) return labelCache.get(key);
+    if (cache && labelCache.has(key)) return labelCache.get(key);
     const c = document.createElement('canvas');
     const g = c.getContext('2d');
     const font = `600 46px ${FONT}`;
@@ -420,7 +420,7 @@ const K = {};
     const tex = new THREE.CanvasTexture(c);
     tex.anisotropy = 4;
     const entry = { tex, aspect: c.width / c.height };
-    labelCache.set(key, entry);
+    if (cache) labelCache.set(key, entry);
     return entry;
   };
 
