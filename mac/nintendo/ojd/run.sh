@@ -22,7 +22,12 @@ case "$mode" in
     args=()
     if [[ "${3:-}" == "--native-y" ]]; then args+=(--native-y); elif [[ -n "${3:-}" ]]; then exit 2; fi
     print -u2 "Keep KeyCat running for USB activation. Stop if OJD also serves the physical controller (duplicate input). Ctrl-C to stop."
+    set +e
     "$root/build/ojd-relay/KeyCatOJDRelay" "${args[@]}" | "$ojd" virtual feed --as "$profile" --json
+    codes=("${pipestatus[@]}")
+    set -e
+    print -u2 "PIPELINE_EXIT: relay=${codes[1]} ojd=${codes[2]}"
+    (( codes[1] == 0 && codes[2] == 0 )) || exit 1
     ;;
   *) print -u2 "Usage: run.sh probe|relay [sdl-compatible|game-controller-compatible|generic] [--native-y]"; exit 2;;
 esac

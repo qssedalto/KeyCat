@@ -100,7 +100,7 @@ private struct PhysicalMessage: Decodable {
     }
 }
 
-private enum RelayFailure: Error { case arguments, outputClosed, inputFailed }
+private enum RelayFailure: Error { case arguments, outputClosed, inputFailed, readerExited(Int32), readerPipeFailed(Int16) }
 
 @main
 struct KeyCatOJDRelay {
@@ -139,6 +139,9 @@ struct KeyCatOJDRelay {
         var selected: String?, lastReport: Double?
         var pending = Data(), current = OJDFrame.neutral, sent = OJDFrame.neutral
         var lastSent = ProcessInfo.processInfo.systemUptime
+        var lastNotice = lastSent
+        var readerReady = false
+        var attached = Set<String>()
         var buffer = [UInt8](repeating:0,count:4096)
         fputs("KeyCat OJD relay: waiting for shared USB 057E:2069 reports.\n",stderr)
         while true {
@@ -150,12 +153,16 @@ struct KeyCatOJDRelay {
             if fds[1].revents & Int16(POLLERR | POLLHUP | POLLNVAL) != 0 { throw RelayFailure.outputClosed }
             if fds[0].revents & Int16(POLLIN) != 0 {
                 let n = buffer.withUnsafeMutableBytes { Darwin.read(fd,$0.baseAddress!, $0.count) }
-                if n == 0 { break }
+                if n == 0 { proc.waitUntilExit(); throw RelayFailure.readerExited(proc.terminationStatus) }
                 if n < 0 { if errno == EINTR { continue }; throw RelayFailure.inputFailed }
                 pending.append(contentsOf:buffer.prefix(n))
                 while let end = pending.firstIndex(of:10) {
                     let line = Data(pending[..<end]); pending.removeSubrange(...end)
-                    guard let msg = try? JSONDecoder().decode(PhysicalMessage.self,from:line), let id = msg.device else { continue }
+                    guard let msg = try? JSONDecoder().decode(PhysicalMessage.self,from:line) else { continue }
+                    if msg.kind == "ready" { readerReady=true; fputs("HID_READER_READY\n",stderr); continue }
+                    guard let id = msg.device else { continue }
+                    if msg.kind == "connected" { attached.insert(id); fputs("HID_ATTACHED: \(id)\n",stderr) }
+                    if msg.kind == "disconnected" { attached.remove(id) }
                     if msg.kind == "disconnected" && selected == id {
                         selected=nil; lastReport=nil; current = .neutral
                         fputs("PHYSICAL_DISCONNECTED\n",stderr)
@@ -166,11 +173,19 @@ struct KeyCatOJDRelay {
                     }
                 }
                 if pending.count > 8192 { pending.removeAll() }
-            } else if fds[0].revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 { break }
+            } else if fds[0].revents & Int16(POLLERR | POLLNVAL) != 0 {
+                throw RelayFailure.readerPipeFailed(fds[0].revents)
+            } else if fds[0].revents & Int16(POLLHUP) != 0 {
+                proc.waitUntilExit(); throw RelayFailure.readerExited(proc.terminationStatus)
+            }
             let now=ProcessInfo.processInfo.systemUptime
             if let last=lastReport,now-last > 0.25 {
                 selected=nil; lastReport=nil; current = .neutral
                 fputs("PHYSICAL_TIMEOUT: neutral\n",stderr)
+            }
+            if selected == nil && now-lastNotice >= 3 {
+                fputs("WAITING: readerReady=\(readerReady) attached=\(attached.count); check USB reports, shared access and Input Monitoring.\n",stderr)
+                lastNotice=now
             }
             // OJD plays a frame for >=8 ms. Sample newest state at <=100 Hz, no edge backlog.
             if current != sent && now-lastSent >= 0.010 {
