@@ -4,38 +4,69 @@
 (() => {
   const { approach } = K;
   const group = new THREE.Group();
-  group.position.set(0.02, 0.72, 0.79);
-  group.rotation.set(0.27, Math.PI, 0);
-  group.scale.setScalar(0.87);
+  // Keyboard body W = 2.41. Photo-based controller target W ≈ 1.29–1.34.
+  // The cat faces the camera: local +X (player right) is screen left;
+  // local +Z (near the player) projects up. Keep all inputs in player coordinates.
+  group.position.set(0.02, 0.68, 0.90);
+  group.rotation.set(0.36, Math.PI, 0);
+  group.scale.setScalar(1.03);
   group.visible = false;
   K.scene.add(group);
+  // Photo reference: broad rounded shoulders, straight-ish lower face edge,
+  // a deep open notch between two long rounded, downward-tapered handles.
+  // Shape XY = player X and -Z. Extrusion is vertical after rotation.
   const outline = new THREE.Shape();
-  outline.moveTo(-.12,.205);
-  outline.bezierCurveTo(-.23,.205,-.28,.237,-.39,.226);
-  outline.bezierCurveTo(-.49,.217,-.535,.139,-.55,.032);
-  outline.bezierCurveTo(-.575,-.116,-.61,-.267,-.542,-.351);
-  outline.bezierCurveTo(-.483,-.424,-.384,-.399,-.33,-.304);
-  outline.bezierCurveTo(-.29,-.234,-.26,-.166,-.18,-.132);
-  outline.bezierCurveTo(-.085,-.10,.085,-.10,.18,-.132);
-  outline.bezierCurveTo(.26,-.166,.29,-.234,.33,-.304);
-  outline.bezierCurveTo(.384,-.399,.483,-.424,.542,-.351);
-  outline.bezierCurveTo(.61,-.267,.575,-.116,.55,.032);
-  outline.bezierCurveTo(.535,.139,.49,.217,.39,.226);
-  outline.bezierCurveTo(.28,.237,.23,.205,.12,.205);
-  outline.quadraticCurveTo(0,.19,-.12,.205);
+  outline.moveTo(-.30,.246);
+  outline.bezierCurveTo(-.46,.25,-.54,.215,-.585,.095);
+  outline.bezierCurveTo(-.625,-.015,-.62,-.19,-.615,-.32);
+  outline.bezierCurveTo(-.61,-.435,-.555,-.484,-.485,-.469);
+  outline.bezierCurveTo(-.41,-.457,-.367,-.361,-.33,-.28);
+  outline.bezierCurveTo(-.31,-.24,-.285,-.226,-.23,-.226);
+  outline.lineTo(.23,-.226);
+  outline.bezierCurveTo(.285,-.226,.31,-.24,.33,-.28);
+  outline.bezierCurveTo(.367,-.361,.41,-.457,.485,-.469);
+  outline.bezierCurveTo(.555,-.484,.61,-.435,.615,-.32);
+  outline.bezierCurveTo(.62,-.19,.625,-.015,.585,.095);
+  outline.bezierCurveTo(.54,.215,.46,.25,.30,.246);
+  outline.quadraticCurveTo(0,.255,-.30,.246);
   outline.closePath();
-  function shell(y,depth,bevel,top,side,scale=1) {
-    const g = new THREE.ExtrudeGeometry(outline,{depth,bevelEnabled:true,bevelThickness:bevel,bevelSize:bevel,bevelSegments:4,curveSegments:24,steps:1});
-    g.rotateX(-Math.PI/2);
-    const mesh = new THREE.Mesh(g,[K.flat(top),K.flat(side)]);
-    mesh.scale.set(scale,1,scale); mesh.position.y=y; group.add(mesh);
+  function solid(shape,y,depth,bevel,top,side) {
+    const geo = new THREE.ExtrudeGeometry(shape,{depth,bevelEnabled:true,
+      bevelThickness:bevel,bevelSize:bevel,bevelSegments:5,curveSegments:28,steps:1});
+    geo.rotateX(-Math.PI/2);
+    const mesh=new THREE.Mesh(geo,[K.flat(top),K.flat(side)]);
+    mesh.position.y=y; group.add(mesh); return mesh;
   }
-  shell(-.080,.045,.014,'#33363d','#292c32',1.018);
-  shell(-.035,.080,.021,'#555962','#41454e');
-  // Fine contour along the face, rather than a thick pale strip below the shell.
-  const contour = outline.getPoints(96).map(p=>new THREE.Vector3(p.x,.068,-p.y));
-  group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(contour),
-    new THREE.LineBasicMaterial({color:'#8c9097'})));
+  // Rounded black housing with an inset charcoal face, not a gray slab.
+  solid(outline,-.085,.105,.026,'#34363a','#25282d');
+  const face=new THREE.Shape();
+  face.moveTo(-.31,.224);
+  face.bezierCurveTo(-.46,.225,-.525,.17,-.541,.054);
+  face.bezierCurveTo(-.556,-.049,-.519,-.162,-.425,-.191);
+  face.quadraticCurveTo(0,-.207,.425,-.191);
+  face.bezierCurveTo(.519,-.162,.556,-.049,.541,.054);
+  face.bezierCurveTo(.525,.17,.46,.225,.31,.224);
+  face.quadraticCurveTo(0,.23,-.31,.224);
+  face.closePath();
+  // Tiny bevel creates the real faceplate seam, no floating outline or white band.
+  solid(face,.039,.010,.006,'#4d4c4e','#202124');
+  // Subtle monochrome panel pattern based on the supplied special-edition finish.
+  // It is deliberately abstract rather than a reproduction of the printed artwork.
+  const pattern=document.createElement('canvas'); pattern.width=1024; pattern.height=512;
+  const pctx=pattern.getContext('2d');
+  pctx.fillStyle='#4d4c4e';pctx.fillRect(0,0,1024,512);
+  pctx.strokeStyle='#454447';pctx.lineWidth=1;
+  for(let k=0;k<7;k++){const x=19+k*148;pctx.strokeRect(x,12,134,488);
+    for(let j=0;j<29;j++){const y=24+j*16;pctx.beginPath();pctx.moveTo(x+8,y);pctx.lineTo(x+18+((j*47+k*31)%108),y);pctx.stroke();}}
+  pctx.fillStyle='#39383b';pctx.font='bold 54px sans-serif';pctx.fillText('REQUIEM',25,66);
+  const panelTex=new THREE.CanvasTexture(pattern);
+  panelTex.minFilter=THREE.LinearMipmapLinearFilter;panelTex.magFilter=THREE.LinearFilter;
+  // Map the print to the actual top face; sides remain matte black.
+  const panelMesh=group.children[group.children.length-1],g=panelMesh.geometry;
+  const pp=g.attributes.position,uv=g.attributes.uv;
+  for(let i=0;i<pp.count;i++)uv.setXY(i,.5+pp.getX(i)/1.12,.5-pp.getZ(i)/.46);
+  uv.needsUpdate=true;panelMesh.material[0].color.set('#ffffff');panelMesh.material[0].map=panelTex;
+  panelMesh.material[0].needsUpdate=true;
 
   const buttons = new Map(), pulses = new Map();
   const dark = new THREE.Color('#24272d'), lit = new THREE.Color('#739b72');
@@ -48,16 +79,17 @@
     const canvas=document.createElement('canvas'); canvas.width=128; canvas.height=128;
     const ctx=canvas.getContext('2d');
     ctx.fillStyle=pressed?'#739b72':'#24272d'; ctx.fillRect(0,0,128,128);
-    ctx.fillStyle='#f0f0ee'; ctx.font='600 68px sans-serif';
+    ctx.fillStyle='#f0f0ee'; ctx.font='600 79px sans-serif';
     ctx.textAlign='center'; ctx.textBaseline='middle';
-    ctx.fillText(mark,64,65,106);
+    ctx.fillText(mark,64,65,112);
     const tex=new THREE.CanvasTexture(canvas);
     tex.minFilter=THREE.LinearMipmapLinearFilter;
     tex.magFilter=THREE.LinearFilter;
     tex.anisotropy=Math.min(4,K.renderer.capabilities.getMaxAnisotropy());
     return tex;
   }
-  // Set cap UVs in controller-local player orientation. Keep glyphs on the cap itself.
+  // Canvas top is local -Z (away from the player); right is local +X.
+  // The fixed 180° group rotation therefore turns every glyph toward the cat.
   function capUV(geo,materialIndex,halfX,halfZ) {
     const p=geo.attributes.position, uv=geo.attributes.uv, idx=geo.index;
     const visited=new Set();
@@ -85,35 +117,55 @@
     holder.add(new THREE.Mesh(geo,mats));
     buttons.set(name,{holder,side,top,normal,pressed,y,depth:0,on:false});
   }
-  // Asymmetric layout, with compact face buttons and a single connected cross.
-  for(const [n,x,z] of [['X',.33,-.153],['A',.407,-.076],['B',.33,.001],['Y',.253,-.076]])
-    button(n,x,.087,z,.035,n);
-  const cross=new THREE.Mesh(new THREE.BoxGeometry(.052,.024,.052),K.flat('#24272d'));
-  cross.position.set(-.22,.086,.071); group.add(cross);
-  for(const [n,x,z,mark] of [['Up',-.22,.019,'▲'],['Right',-.168,.071,'▶'],['Down',-.22,.123,'▼'],['Left',-.272,.071,'◀']])
-    button(n,x,.086,z,.026,mark,true);
-  button('-',-.112,.085,-.136,.023,'−'); button('+',.112,.085,-.136,.023,'+');
-  button('Capture',-.077,.085,.010,.021,'□'); button('Home',.077,.085,.010,.021,'⌂');
-  button('C',.077,.085,.071,.021,'C');
-  // Shoulder/trigger and rear controls have no face glyphs showing through the housing.
-  for(const [name,x,y,z,r] of [['L',-.37,.049,-.221,.045],['R',.37,.049,-.221,.045],
-    ['ZL',-.42,-.013,-.224,.046],['ZR',.42,-.013,-.224,.046],
-    ['GL',-.44,-.096,.195,.043],['GR',.44,-.096,.195,.043]]) button(name,x,y,z,r);
+  // Coordinates traced approximately from the supplied frontal photo, in player view.
+  // Screen view after the group rotation: B above, X below, A left, Y right.
+  for(const [n,x,z] of [['X',.355,-.151],['A',.454,-.068],['B',.365,.015],['Y',.251,-.065]])
+    button(n,x,.078,z,.045,n);
+  // D-pad is one physical cross; four independently responding arms and a fixed center.
+  const cross=new THREE.Mesh(new THREE.BoxGeometry(.065,.026,.065),K.flat('#24272d'));
+  cross.position.set(-.197,.078,.083);group.add(cross);
+  for(const [n,x,z,mark] of [['Up',-.197,.018,'▲'],['Right',-.132,.083,'▶'],['Down',-.197,.148,'▼'],['Left',-.262,.083,'◀']])
+    button(n,x,.078,z,.0325,mark,true);
+  button('-',-.151,.076,-.161,.027,'−');button('+',.163,.076,-.161,.027,'+');
+  button('Capture',-.068,.076,-.078,.025,'○',true);
+  button('Home',.093,.076,-.078,.028,'⌂');
+  // C is below and slightly right of the center line, not beside Home.
+  button('C',.024,.076,.169,.026,'C',true);
+  // Shoulder and trigger profiles follow the real two-tier wide curved paddles.
+  // They are broad, shallow, not extra round buttons on the front face.
+  function shoulder(name,side,y,z,width,depth,tilt) {
+    const holder=new THREE.Group();holder.position.set(side*.38,y,z);holder.rotation.y=side*tilt;group.add(holder);
+    const sh=new THREE.Shape(),w=width/2,d=depth/2,r=.024;
+    sh.moveTo(-w+r,-d);sh.lineTo(w-r,-d);sh.quadraticCurveTo(w,-d,w,-d+r);
+    sh.lineTo(w,d-r);sh.quadraticCurveTo(w,d,w-r,d);sh.lineTo(-w+r,d);
+    sh.quadraticCurveTo(-w,d,-w,d-r);sh.lineTo(-w,-d+r);sh.quadraticCurveTo(-w,-d,-w+r,-d);
+    const g=new THREE.ExtrudeGeometry(sh,{depth:.024,bevelEnabled:true,bevelThickness:.009,bevelSize:.009,bevelSegments:3,curveSegments:8});
+    g.rotateX(-Math.PI/2);
+    const mat=K.flat('#24272d');holder.add(new THREE.Mesh(g,mat));
+    buttons.set(name,{holder,side:mat,top:mat,normal:null,pressed:null,y,depth:0,on:false});
+  }
+  shoulder('L',-1,.023,-.254,.29,.075,.07);
+  shoulder('R',1,.023,-.254,.29,.075,.07);
+  shoulder('ZL',-1,-.063,-.269,.255,.105,.12);
+  shoulder('ZR',1,-.063,-.269,.255,.105,.12);
+  // Rear grip switches are hidden under the shell from the front, as on the device.
+  shoulder('GL',-1,-.112,.235,.11,.15,-.23);
+  shoulder('GR',1,-.112,.235,.11,.15,-.23);
   const sticks=[];
-  for(const [name,x,z] of [['L3',-.34,-.122],['R3',.24,.108]]) {
-    oval(group,x,.072,z,.078,.019,.078,K.flat('#92969f'));
-    oval(group,x,.082,z,.064,.013,.064,K.flat('#292c32'));
-    const pivot=new THREE.Group(); pivot.position.set(x,.087,z); group.add(pivot);
+  for(const [name,x,z] of [['L3',-.375,-.090],['R3',.205,.094]]) {
+    oval(group,x,.060,z,.104,.015,.104,K.flat('#777679'));
+    oval(group,x,.067,z,.090,.014,.090,K.flat('#292c32'));
+    const pivot=new THREE.Group(); pivot.position.set(x,.072,z); group.add(pivot);
     const mat=K.flat('#24272d');
-    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.024,.029,.053,20),K.flat('#25282e'));
+    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.039,.045,.054,24),K.flat('#25282e'));
     shaft.position.y=.024; pivot.add(shaft);
-    oval(pivot,0,.048,0,.060,.023,.060,mat);
-    const top=new THREE.Mesh(new THREE.CylinderGeometry(.046,.051,.009,32),K.flat('#393d44'));
+    oval(pivot,0,.048,0,.078,.024,.078,mat);
+    const top=new THREE.Mesh(new THREE.CylinderGeometry(.066,.071,.010,40),K.flat('#393d44'));
     top.position.y=.066; pivot.add(top);
     sticks.push({name,pivot,mat,top,press:0});
   }
   // Small connection indicator: a subtle dot rather than a row of decorative lights.
-  oval(group,0,.072,-.165,.012,.005,.012,K.flat('#a3bda0'));
+  oval(group,0,.059,-.224,.008,.004,.008,K.flat('#a3bda0'));
   const left=new Set(['L','ZL','GL','L3','Up','Down','Left','Right','-','Capture']);
   const pawPulse=[0,0], axes=[0,0,0,0], pawPress=[0,0];
   function active(name,s) { return s.buttons.has(name)||(pulses.get(name)||0)>0; }
@@ -150,7 +202,7 @@
         b.pivot.rotation.z+=(-axes[i*2]*.35-b.pivot.rotation.z)*approach(18,dt);
         b.pivot.rotation.x+=(-axes[i*2+1]*.35-b.pivot.rotation.x)*approach(18,dt);
         b.press+=((active(b.name,s)?1:0)-b.press)*approach(32,dt);
-        b.pivot.position.y=.087-.009*b.press;
+        b.pivot.position.y=.072-.009*b.press;
         b.mat.color.copy(dark).lerp(lit,b.press);
         b.top.material.color.set('#393d44').lerp(lit,b.press);
       });
@@ -159,7 +211,7 @@
     grip(side,out) {
       const localSide=-side,i=localSide<0?0:1;
       // Small filtered thumb movement and a gentle press; the grip stays on its own handle.
-      return out.set(localSide*.53+axes[i*2]*.009,.012-.012*pawPress[i],.225-axes[i*2+1]*.009)
+      return out.set(localSide*.51+axes[i*2]*.009,.014-.012*pawPress[i],.308-axes[i*2+1]*.009)
         .applyMatrix4(group.matrixWorld);
     }
   };
