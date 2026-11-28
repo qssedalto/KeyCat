@@ -263,7 +263,7 @@
     }
   }
 
-  function mousing(t) { return opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
+  function mousing(t) { return !window.KeyCatNintendo?.showController && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
   // Lying over the keys to make you take a break: your keys still go in under it, its paws stay put.
   function blocking() { return !!S.nag; }
   // 敲键盘 (see `update`) holds down one key at a time; whatever ends the play lets it back up,
@@ -295,6 +295,11 @@
     if (opts.role === 'mouse') { if (down) wake(t); return; }
     const k = keyboard.resolve(code);
     if (!k) return;
+    if (window.KeyCatNintendo?.showController) {
+      k.down = down;
+      for (const p of Object.values(paws)) if (p.key === k) p.down = false;
+      return;
+    }
     // Caps lock sends no key-up on the Mac (it is often the input source switch too); let it
     // spring back by itself, whatever the press ends up doing, or its label never fades.
     if (
@@ -1410,6 +1415,19 @@
   // A strike is scripted (it has to land on time); every other paw move goes through the paw's
   // spring so it eases out, carries momentum from the strike, and settles with a small bob.
   function updatePaw(name, paw, t, dt) {
+    if (window.KeyCatNintendo?.showController && K.nintendoProp) {
+      paw.spring.hz = 6;
+      paw.spring.damping = 0.9;
+      paw.pos.copy(paw.spring.step(K.nintendoProp.grip(paw.side, tmp), dt));
+      paw.last.copy(paw.pos);
+      paw.hang = 0;
+      paw.limp = 0;
+      paw.elbow.k = 0;
+      paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
+      paw.aim.toes.lerp(tmp2.set(-paw.side * 0.65, 0.15, 0.76).normalize(), approach(12, dt));
+      paw.aim.top.lerp(tmp2.set(0, 1, 0), approach(12, dt));
+      return;
+    }
     const k = paw.key;
     const strikeAge = t - paw.t0;
     if (k && (paw.down || strikeAge < paw.dur + 0.06)) {
@@ -1671,7 +1689,30 @@
 
   // MARK: Frame
 
+  let controllerWasShown = false;
   function update(t, dt) {
+    const controllerShown = !!window.KeyCatNintendo?.showController;
+    if (controllerShown !== controllerWasShown) {
+      controllerWasShown = controllerShown;
+      keyboard.group.visible = !controllerShown && opts.role !== 'mouse';
+      mouseProp.setVisible(!controllerShown && opts.role !== 'keys');
+      if (controllerShown) {
+        wake(t);
+        endPlay();
+        S.lying = null;
+        S.stretchUntil = 0;
+        S.stop = null;
+        P.lie.set(0); P.melt.set(0); P.doze.set(0);
+        for (const p of Object.values(paws)) { p.key = null; p.down = false; }
+        for (const p of popups) { p.sprite.visible = false; }
+      }
+    }
+    if (K.nintendoProp) K.nintendoProp.update(dt, controllerShown);
+    if (controllerShown) {
+      S.asleep = false;
+      S.lastInput = t;
+      S.busyUntil = Math.max(S.busyUntil, t + 0.15);
+    }
     const idle = t - S.lastInput;
     const wall = Date.now(), wallDt = clamp((wall - S.lastWall) / 1000, 0, 5);
     S.lastWall = wall;
@@ -1815,7 +1856,7 @@
 
     // Over the keys: to make you take a break, or asleep there after a long while alone.
     let lieWant = null;
-    if (S.nag || (S.asleep && S.sleepPose === 'board')) lieWant = 'board';
+    if (!controllerShown && (S.nag || (S.asleep && S.sleepPose === 'board'))) lieWant = 'board';
     if (lieWant && lieWant !== S.lieAt && P.lie.x > 0.05) lieWant = null;     // get up first, then move
     else if (lieWant) S.lieAt = lieWant;
     if (lieWant && (!S.lying || S.lying.up)) S.lying = { at: lieWant, t0: t, calm: S.asleep };
@@ -2424,7 +2465,7 @@
     if (frozen !== null) return;
     const t = now();
     const dt = Math.min(0.1, t - last);
-    const busy = t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
+    const busy = !!window.KeyCatNintendo?.showController || controllerWasShown || t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
     // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
     if (!busy && ++frame % 3 !== 0) return;
     last = t;
@@ -2756,6 +2797,7 @@
       S.pointerDevice = source === 'trackpad' ? 'trackpad' : 'mouse';
     },
     mousePopup(kind, label, symbol = null) {
+      if (window.KeyCatNintendo?.showController) return;
       showMousePopup(kind, label, symbol);
     },
     key(code, down, symbol = null, systemFunction = false) { key(code, down, symbol, systemFunction); },
@@ -2866,8 +2908,8 @@
         for (const g of TUNING_SCHEMA) for (const it of g.items) TUNING[it.key] = it.key in o.tune ? o.tune[it.key] : it.def;
       }
       cat.setLook(Object.fromEntries(Object.entries(o).filter(([k]) => k in cat.look)));
-      keyboard.group.visible = opts.role !== 'mouse';
-      mouseProp.setVisible(opts.role !== 'keys');
+      keyboard.group.visible = !window.KeyCatNintendo?.showController && opts.role !== 'mouse';
+      mouseProp.setVisible(!window.KeyCatNintendo?.showController && opts.role !== 'keys');
       life.setPersist(opts.persist);
       if (opts.pomodoro && !wasPomo) S.pomo = { phase: 'focus', until: Date.now() + TUNING.pomoFocus * 60e3 };
       if (!opts.pomodoro) S.pomo = null;

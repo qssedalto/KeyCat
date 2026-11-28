@@ -66,6 +66,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var feedbackOverlay = KeyCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
     private let nintendoController = NintendoControllerManager()
+    private(set) var nintendoConnected = false
+    private(set) var nintendoAxes = [0, 0, 0, 0]
+    private var nintendoGaming = false
+    private var nintendoLastGamePoll: TimeInterval = -100
+    var nintendoGamePreference: String {
+        get { defaults.string(forKey: "nintendoGamePreference") ?? "auto" }
+        set {
+            defaults.set(newValue, forKey: "nintendoGamePreference")
+            pollNintendoGameMode(force: true)
+        }
+    }
+
+    private func pollNintendoGameMode(force: Bool = false) {
+        guard statusReports else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now - nintendoLastGamePoll >= 1 else { return }
+        nintendoLastGamePoll = now
+        // Native Steam games normally run as an app under steamapps/common.
+        // Steam itself is not a game; wrappers or nonstandard libraries can use manual mode.
+        let game = nintendoConnected && (nintendoGamePreference == "on" ||
+            (nintendoGamePreference == "auto" && NSWorkspace.shared.runningApplications.contains { app in
+                guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+                return [app.bundleURL, app.executableURL].compactMap { $0?.standardizedFileURL.path.lowercased() }
+                    .contains { $0.contains("/steamapps/common/") }
+            }))
+        guard force || game != nintendoGaming else { return }
+        nintendoGaming = game
+        js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: {kind:'gameMode',active:\(game)}}))")
+    }
 
     var scale: CGFloat {
         get { CGFloat(defaults.object(forKey: "catScale") as? Double ?? 0.9) }
@@ -227,9 +256,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let data = try? JSONSerialization.data(withJSONObject: event),
                   let json = String(data: data, encoding: .utf8) else { return }
             self.js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: \(json)}))")
-            if let kind = event["kind"] as? String,
-               kind == "connected" || kind == "disconnected" {
-                NSLog("KeyCat Nintendo: %@", kind)
+            if let kind = event["kind"] as? String {
+                if kind == "connected" || kind == "disconnected" {
+                    let connected = kind == "connected"
+                    if connected != self.nintendoConnected {
+                        self.nintendoConnected = connected
+                        if !connected { self.nintendoAxes = [0, 0, 0, 0] }
+                        NSLog("KeyCat Nintendo: %@", kind)
+                        self.pollNintendoGameMode(force: true)
+                    }
+                } else if kind == "sticks", let raw = event["raw"] as? [Int], raw.count == 4 {
+                    self.nintendoAxes = raw
+                }
             }
         }
         nintendoController.onButtonDown = { [weak self] name in
@@ -282,7 +320,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
-        if statusReports { nintendoController.sendSnapshot() }
+        if statusReports {
+            nintendoController.sendSnapshot()
+            pollNintendoGameMode(force: true)
+        }
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())
@@ -372,6 +413,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
+        pollNintendoGameMode()
         physicalMotion.setRecording(statusReports && !privacy)
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()

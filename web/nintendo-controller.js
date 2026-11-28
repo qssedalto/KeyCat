@@ -9,7 +9,10 @@
       case 'snapshot': state.buttons = new Set(e.buttons); break;
       case 'button':
         if (e.down) state.buttons.add(e.name); else state.buttons.delete(e.name);
-        if (state.gameMode) state.edges.push({name:e.name, down:e.down});
+        if (state.gameMode) {
+          state.edges.push({name:e.name, down:e.down});
+          if (state.edges.length > 128) state.edges.splice(0, state.edges.length - 128);
+        }
         break;
       case 'sticks': state.axes = e.axes.slice(); state.raw = e.raw.slice(); break;
       case 'gameMode': state.gameMode = !!e.active; if (!state.gameMode) state.edges.length = 0; break;
