@@ -78,6 +78,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    var nintendoPosePreference: String {
+        get { defaults.string(forKey: "nintendoPosePreference") == "grip" ? "grip" : "float" }
+        set {
+            defaults.set(newValue == "grip" ? "grip" : "float", forKey: "nintendoPosePreference")
+            sendNintendoPose()
+        }
+    }
+
+    private func sendNintendoPose() {
+        js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: {kind:'pose',value:'\(nintendoPosePreference)'}}))")
+    }
+
     private func pollNintendoGameMode(force: Bool = false) {
         guard statusReports else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -322,6 +334,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pushOptions(to: cat)
         if statusReports {
             nintendoController.sendSnapshot()
+            sendNintendoPose()
             pollNintendoGameMode(force: true)
         }
         cat.js("cat.pointerDevice('\(pointerDevice)')")

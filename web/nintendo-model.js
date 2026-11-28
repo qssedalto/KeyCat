@@ -125,7 +125,7 @@
     }
     const mats=Array(square?6:3).fill(side); mats[topIndex]=top;
     holder.add(new THREE.Mesh(geo,mats));
-    buttons.set(name,{holder,side,top,normal,pressed,y,depth:0,on:false});
+    buttons.set(name,{holder,side,top,normal,pressed,y,depth:0,on:false,contactY:.0125});
   }
   // Coordinates traced approximately from the supplied frontal photo, in player view.
   // Screen view after the group rotation: B above, X below, A left, Y right.
@@ -152,7 +152,7 @@
     const g=new THREE.ExtrudeGeometry(sh,{depth:.024,bevelEnabled:true,bevelThickness:.009,bevelSize:.009,bevelSegments:3,curveSegments:8});
     g.rotateX(-Math.PI/2);
     const mat=K.flat('#24272d');holder.add(new THREE.Mesh(g,mat));
-    buttons.set(name,{holder,side:mat,top:mat,normal:null,pressed:null,y,depth:0,on:false});
+    buttons.set(name,{holder,side:mat,top:mat,normal:null,pressed:null,y,depth:0,on:false,contactY:.033});
   }
   shoulder('L',-1,.023,-.254,.29,.075,.07);
   shoulder('R',1,.023,-.254,.29,.075,.07);
@@ -178,15 +178,29 @@
   oval(group,0,.059,-.224,.008,.004,.008,K.flat('#a3bda0'));
   const left=new Set(['L','ZL','GL','L3','Up','Down','Left','Right','-','Capture']);
   const pawPulse=[0,0], axes=[0,0,0,0], pawPress=[0,0];
+  const scheduler=window.KeyCatNintendo.createPawScheduler();
+  let plans=[], wasVisible=false;
+  const contact = new THREE.Vector3(), neighbor = new THREE.Vector3(), center = new THREE.Vector3();
+  const topNormal=new THREE.Vector3(0,1,0);
   function active(name,s) { return s.buttons.has(name)||(pulses.get(name)||0)>0; }
   K.nintendoProp={
     group,
     update(dt,visible) {
       group.visible=visible;
       const api=window.KeyCatNintendo,s=api.state;
-      if(!visible) { pulses.clear(); pawPulse.fill(0); axes.fill(0); pawPress.fill(0); api.drainEdges(); return; }
-      for(const e of api.drainEdges()) if(e.down) {
-        pulses.set(e.name,.13); pawPulse[left.has(e.name)?0:1]=.13;
+      if(!visible) {
+        if(wasVisible) scheduler.reset();
+        wasVisible=false;plans=[];pulses.clear();pawPulse.fill(0);axes.fill(0);pawPress.fill(0);
+        api.drainEdges();return;
+      }
+      wasVisible=true;
+      const edges=api.drainEdges();
+      const t=performance.now()/1000;
+      plans=scheduler.step(t,dt,s.buttons,s.axes,edges);
+      for(const e of edges) if(e.down) {
+        const i=left.has(e.name)?0:1,rate=plans[i].rate;
+        const span=rate>=16? .030:rate>=8? .045:.075;
+        pulses.set(e.name,span); pawPulse[i]=span;
       }
       for(const [n,v] of pulses) { if(v<=dt)pulses.delete(n);else pulses.set(n,v-dt); }
       for(let i=0;i<4;i++) {
@@ -217,6 +231,51 @@
         b.top.material.color.set('#393d44').lerp(lit,b.press);
       });
       group.updateMatrixWorld(true);
+      topNormal.set(0,1,0).transformDirection(group.matrixWorld);
+    },
+    // Read real mesh coordinates after animation; geometry and labels never move independently.
+    buttonTop(name,out) {
+      const b=buttons.get(name);
+      if(b) {
+        if(name==='GL'||name==='GR') {
+          // Rear controls: reach the outer handle edge, not through the shell.
+          const side=name==='GL'?-1:1;
+          return out.set(side*.54,-.055,.26).applyMatrix4(group.matrixWorld);
+        }
+        return out.set(0,b.contactY,0).applyMatrix4(b.holder.matrixWorld);
+      }
+      const stick=sticks.find(b=>b.name===name);
+      return stick?out.set(0,.073,0).applyMatrix4(stick.pivot.matrixWorld):null;
+    },
+    // Return a world-space paw center and a responsive spring speed.
+    pawTarget(side,out) {
+      const i=side>0?0:1,plan=plans[i];
+      if(window.KeyCatNintendo.state.pose==='grip') {
+        this.grip(side,out);
+        return 6;
+      }
+      if(!plan?.target||!this.buttonTop(plan.target,contact)) {
+        // Rest beside the floating controller, clear of the visible control surface.
+        out.set(-side*.67,.025,.38).applyMatrix4(group.matrixWorld);
+        return 4.8;
+      }
+      center.copy(contact);
+      // Cover a pair of close controls, never average distant keys into empty space.
+      // For more than two simultaneous presses use the latest primary plus nearest held cap.
+      if(!plan.stick) {
+        let best=.155,found=false;
+        for(const n of plan.held) if(n!==plan.target&&this.buttonTop(n,neighbor)) {
+          const d=contact.distanceTo(neighbor);
+          if(d<best){best=d;center.copy(neighbor);found=true;}
+        }
+        if(found)center.lerp(contact,.5);
+      }
+      const fast=plan.rate>=16, rapid=plan.rate>=8;
+      const lift=plan.down?(fast? .073:.066):plan.stick? .074:rapid? .100:.142;
+      // On repeated same-key taps, a tiny alternating lift avoids a rigid held pose.
+      const tap=plan.down&&plan.heldFor<.07&&rapid?(plan.phase? .007:0):0;
+      out.copy(center).addScaledVector(topNormal,lift+tap);
+      return fast?14:rapid?11:9;
     },
     grip(side,out) {
       const localSide=-side,i=localSide<0?0:1;

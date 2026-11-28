@@ -1441,15 +1441,16 @@
   // spring so it eases out, carries momentum from the strike, and settles with a small bob.
   function updatePaw(name, paw, t, dt) {
     if (window.KeyCatNintendo?.showController && K.nintendoProp) {
-      paw.spring.hz = 6;
-      paw.spring.damping = 0.9;
-      paw.pos.copy(paw.spring.step(K.nintendoProp.grip(paw.side, tmp), dt));
+      paw.spring.hz = K.nintendoProp.pawTarget(paw.side, tmp);
+      paw.spring.damping = 0.94;
+      paw.pos.copy(paw.spring.step(tmp, dt));
       paw.last.copy(paw.pos);
       paw.hang = 0;
       paw.limp = 0;
       paw.elbow.k = 0;
       paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
-      paw.aim.toes.lerp(tmp2.set(-paw.side * 0.85, 0.12, 0.53).normalize(), approach(12, dt));
+      const gripping = window.KeyCatNintendo.state.pose === 'grip';
+      paw.aim.toes.lerp(tmp2.set(-paw.side * (gripping ? 0.85 : 0.38), 0.12, gripping ? 0.53 : 0.92).normalize(), approach(14, dt));
       paw.aim.top.lerp(tmp2.set(0, 1, 0), approach(12, dt));
       return;
     }
