@@ -72,6 +72,7 @@
 
   const buttons = new Map(), pulses = new Map();
   const dark = new THREE.Color('#24272d'), lit = new THREE.Color('#739b72');
+  const shoulderLit = new THREE.Color('#526657');
   const sphere = new THREE.SphereGeometry(1,24,16);
   function oval(parent,x,y,z,sx,sy,sz,material) {
     const mesh=new THREE.Mesh(sphere,material); mesh.position.set(x,y,z);
@@ -154,7 +155,7 @@
     const g=new THREE.ExtrudeGeometry(sh,{depth:.024,bevelEnabled:true,bevelThickness:.009,bevelSize:.009,bevelSegments:3,curveSegments:8});
     g.rotateX(-Math.PI/2);
     const mat=K.flat('#24272d');holder.add(new THREE.Mesh(g,mat));
-    buttons.set(name,{holder,side:mat,top:mat,normal:null,pressed:null,y,depth:0,on:false,contactY:.033});
+    buttons.set(name,{holder,side:mat,top:mat,normal:null,pressed:null,y,depth:0,on:false,contactY:.033,shoulder:true});
   }
   shoulder('L',-1,.023,-.254,.29,.075,.07);
   shoulder('R',1,.023,-.254,.29,.075,.07);
@@ -221,7 +222,7 @@
         const on=active(n,s);
         b.depth+=((on?1:0)-b.depth)*approach(32,dt);
         b.holder.position.y=b.y-.009*b.depth;
-        b.side.color.copy(dark).lerp(lit,b.depth);
+        b.side.color.copy(dark).lerp(b.shoulder?shoulderLit:lit,b.depth);
         if(b.normal) {
           if(b.on!==on) { b.top.map=on?b.pressed:b.normal; b.on=on; }
         } else b.top.color.copy(b.side.color);
@@ -242,10 +243,16 @@
       const b=buttons.get(name);
       if(b) {
         if(name==='GL'||name==='GR') {
-          // Rear controls: reach the outer handle edge, not through the shell.
+          // The hidden rear switch is represented by a wrap around the visible outer edge.
+          // Stay outside the handle envelope, rather than sending the paw through its mesh.
           const side=name==='GL'?-1:1;
-          return out.set(side*.54,-.055,.26).applyMatrix4(group.matrixWorld);
+          return out.set(side*.657,.055,.26).applyMatrix4(group.matrixWorld);
         }
+        if(name==='ZL'||name==='ZR') {
+          // The lower trigger is approached from its exposed leading edge.
+          return out.set(0,.047,-.079).applyMatrix4(b.holder.matrixWorld);
+        }
+        if(name==='L'||name==='R') return out.set(0,.042,-.035).applyMatrix4(b.holder.matrixWorld);
         return out.set(0,b.contactY,0).applyMatrix4(b.holder.matrixWorld);
       }
       const stick=sticks.find(b=>b.name===name);
@@ -260,7 +267,7 @@
       }
       if(!plan?.target||!this.buttonTop(plan.target,contact)) {
         // Tuck the idle paw beside the chest, behind the controller rather than on its edge.
-        out.set(group.position.x+side*.46,1.05,.36);
+        out.set(group.position.x+side*.49,1.13,.63);
         return 5.5;
       }
       center.copy(contact);
@@ -275,10 +282,14 @@
         if(found)center.lerp(contact,.5);
       }
       const fast=plan.rate>=16, rapid=plan.rate>=8;
-      const lift=plan.down?(fast? .055:.050):plan.stick? .055:rapid? .082:.112;
-      // On repeated same-key taps, a tiny alternating lift avoids a rigid held pose.
+      const rear=plan.target==='GL'||plan.target==='GR';
+      const shoulder=['L','R','ZL','ZR'].includes(plan.target);
+      const lift=plan.down?(fast? .064:.063):plan.stick? .065:rapid? .090:.125;
+      // Keep the bean above the actual top surface, including the raised stick cap.
       const tap=plan.down&&plan.heldFor<.07&&rapid?(plan.phase? .006:0):0;
       out.copy(center).addScaledVector(topNormal,lift+tap);
+      if(rear) out.x+=side*.035;
+      if(shoulder) out.z+=.045;
       return fast?14:rapid?11:9;
     },
     pawIsActive(side) { return !!plans[side>0?0:1]?.target; },

@@ -1452,7 +1452,7 @@
       const gripping = window.KeyCatNintendo.state.pose === 'grip';
       const active = K.nintendoProp.pawIsActive(paw.side);
       // The idle wrist hangs naturally by the chest; only active paws point at the controls.
-      paw.aim.toes.lerp(tmp2.set(-paw.side * (gripping ? 0.85 : active ? 0.22 : 0.12), gripping || active ? 0.08 : -0.76, gripping ? 0.53 : active ? 0.97 : 0.48).normalize(), approach(14, dt));
+      paw.aim.toes.lerp(tmp2.set(-paw.side * (gripping ? 0.85 : active ? 0.16 : 0.10), gripping || active ? -0.10 : -0.82, gripping ? 0.53 : active ? 0.97 : 0.42).normalize(), approach(14, dt));
       paw.aim.top.lerp(tmp2.set(0, 1, 0), approach(12, dt));
       return;
     }

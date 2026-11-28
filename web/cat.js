@@ -945,6 +945,10 @@
     attach(arm.shoulderLocal, arm.shoulder);
     arm.hand.copy(pawPos);
     const a = arm.shoulder, b = arm.hand;
+    // Float mode exposes the shoulder at the chest surface, instead of hiding the
+    // entire upper arm in the torso. Keep the root within the body silhouette.
+    a.z += .085 * precision;
+    a.x += arm.s * .045 * precision;
     const reach = a.distanceTo(b);
     // A short reach folds the arm, so the elbow sticks out more. A long one swings the upper arm
     // out towards the paw from the shoulder, instead of dropping straight down first.
@@ -976,16 +980,21 @@
       c1.z += 0.14 * held;
       c2.lerp(armC.copy(aim.toes).normalize().multiplyScalar(-0.32 * reach).add(b), held);
     }
-    // Precision controller taps keep a full shoulder but use a tapered forearm.
-    // Offset the elbow outward slightly so it does not sweep across the faceplate.
+    // In float mode the elbow clears the upper edge of the controller before
+    // the forearm descends. A connected arc is visible instead of an isolated paw.
     if (precision > 0) {
-      c1.x += arm.s * .065 * precision;
-      c2.x += arm.s * .035 * precision;
+      const elbowX = a.x + arm.s * .16;
+      c1.x = mix(c1.x, elbowX, precision);
+      c1.y = mix(c1.y, Math.max(a.y,b.y)+.12, precision);
+      c1.z = mix(c1.z, a.z+(b.z-a.z)*.53+.11, precision);
+      c2.x = mix(c2.x, b.x+arm.s*.055, precision);
+      c2.y = mix(c2.y, b.y+.19, precision);
+      c2.z = mix(c2.z, b.z-.035, precision);
     }
     // The paw points the way the forearm travels, and sits just past the end of the arm.
     const yaw = Math.atan2(b.x - c2.x, b.z - c2.z);
     arm.paw.position.copy(b);
-    arm.paw.scale.set(0.135, PAW_H, 0.13).multiplyScalar(1-.22*precision);
+    arm.paw.scale.set(0.135, PAW_H, 0.13).multiplyScalar(1-.12*precision);
     arm.paw.rotation.set(0, yaw, 0);
     if (held > 0) arm.paw.quaternion.slerp(pawBasis(aim.toes, armQ, aim.top), held);
     if (w > 0) {
@@ -1011,7 +1020,7 @@
     arm.rim.position.copy(arm.paw.position);
     arm.rim.quaternion.copy(arm.paw.quaternion);
     arm.rim.scale.copy(arm.paw.scale).addScalar(0.013);
-    const radius = precision > 0 ? t => armRadius(t)*(1-.32*precision*smooth(.10,.9,t)) : w > 0 && hang > 0 ? t => armRadius(t) * (1 - 0.18 * hang * w * smooth(0.2, 0.6, t)) : armRadius;
+    const radius = precision > 0 ? t => armRadius(t)*(1-.19*precision*smooth(.10,.9,t)) : w > 0 && hang > 0 ? t => armRadius(t) * (1 - 0.18 * hang * w * smooth(0.2, 0.6, t)) : armRadius;
     const d = armTmp.subVectors(b, c2).normalize();
     const k = endInPaw(arm, b, d, radius(1), arm.limb.line.outer ? 0.022 : 0.012);
     const end = armE.copy(b).addScaledVector(d, -k);
