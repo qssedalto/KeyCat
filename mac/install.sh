@@ -57,7 +57,9 @@ if otool -L "$BUILT/Contents/MacOS/KeyCat" | sed -n '/^[[:space:]]/p' | awk '{pr
 fi
 for helper in NintendoHIDStream NintendoUSBInterface1; do
     [ -x "$BUILT/Contents/MacOS/$helper" ]
-    lipo "$BUILT/Contents/MacOS/$helper" -verify_arch arm64 x86_64
+    for arch in arm64 x86_64; do
+        lipo -archs "$BUILT/Contents/MacOS/$helper" | grep -qw "$arch"
+    done
     codesign --verify --strict "$BUILT/Contents/MacOS/$helper"
 done
 codesign --verify --deep --strict --verbose=2 "$BUILT"

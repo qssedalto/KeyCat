@@ -16,7 +16,9 @@ cp mac/KeyCat.icns "$APP/Contents/Resources/KeyCat.icns"
 ditto web "$APP/Contents/Resources/web"
 zsh mac/nintendo/build-helpers.sh "$APP/Contents/MacOS"
 for helper in NintendoHIDStream NintendoUSBInterface1; do
-    lipo "$APP/Contents/MacOS/$helper" -verify_arch arm64 x86_64
+    for arch in arm64 x86_64; do
+        lipo -archs "$APP/Contents/MacOS/$helper" | grep -qw "$arch"
+    done
 done
 mkdir -p "$APP/Contents/Resources/licenses"
 cp mac/nintendo/JoyConDecoder-LICENSE.txt "$APP/Contents/Resources/licenses/"
