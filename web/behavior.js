@@ -1424,7 +1424,7 @@
       paw.limp = 0;
       paw.elbow.k = 0;
       paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
-      paw.aim.toes.lerp(tmp2.set(-paw.side * 0.65, 0.15, 0.76).normalize(), approach(12, dt));
+      paw.aim.toes.lerp(tmp2.set(-paw.side * 0.80, 0.12, 0.58).normalize(), approach(12, dt));
       paw.aim.top.lerp(tmp2.set(0, 1, 0), approach(12, dt));
       return;
     }
