@@ -941,14 +941,14 @@
     return best;
   }
 
-  function updateArm(arm, pawPos, hang = 0, elbow = null, aim = null, precision = 0) {
+  function updateArm(arm, pawPos, hang = 0, elbow = null, aim = null, precision = 0, controllerReach = precision) {
     attach(arm.shoulderLocal, arm.shoulder);
     arm.hand.copy(pawPos);
     const a = arm.shoulder, b = arm.hand;
     // Float mode exposes the shoulder at the chest surface, instead of hiding the
     // entire upper arm in the torso. Keep the root within the body silhouette.
-    a.z += .085 * precision;
-    a.x += arm.s * .045 * precision;
+    a.z += .070 * precision;
+    a.x += arm.s * .025 * precision;
     const reach = a.distanceTo(b);
     // A short reach folds the arm, so the elbow sticks out more. A long one swings the upper arm
     // out towards the paw from the shoulder, instead of dropping straight down first.
@@ -977,19 +977,23 @@
     // elbow comes forward off the chest and the forearm rises along the toes into the wrist.
     const held = aim ? aim.k * (1 - w) : 0;
     if (held > 0) {
-      c1.z += 0.14 * held;
-      c2.lerp(armC.copy(aim.toes).normalize().multiplyScalar(-0.32 * reach).add(b), held);
+      const free = held * (1 - precision);
+      c1.z += 0.14 * free;
+      c2.lerp(armC.copy(aim.toes).normalize().multiplyScalar(-0.32 * reach).add(b), free);
     }
-    // In float mode the elbow clears the upper edge of the controller before
-    // the forearm descends. A connected arc is visible instead of an isolated paw.
+    // A relaxed arm follows a short path down the chest. Reaching adds only
+    // a modest clearance arc; never lift the elbow above both endpoints.
     if (precision > 0) {
-      const elbowX = a.x + arm.s * .16;
-      c1.x = mix(c1.x, elbowX, precision);
-      c1.y = mix(c1.y, Math.max(a.y,b.y)+.12, precision);
-      c1.z = mix(c1.z, a.z+(b.z-a.z)*.53+.11, precision);
-      c2.x = mix(c2.x, b.x+arm.s*.055, precision);
-      c2.y = mix(c2.y, b.y+.19, precision);
-      c2.z = mix(c2.z, b.z-.035, precision);
+      const lift = K.clamp(controllerReach,0,1);
+      const elbowX = mix(a.x,b.x,.34)+arm.s*mix(.025,.065,lift);
+      const elbowY = Math.min(Math.max(a.y,b.y)+.035, mix(a.y,b.y,.26)+.035*lift);
+      const elbowZ = mix(a.z,b.z,.40)+.045+.055*lift;
+      c1.x = mix(c1.x,elbowX,precision);
+      c1.y = mix(c1.y,elbowY,precision);
+      c1.z = mix(c1.z,elbowZ,precision);
+      c2.x = mix(c2.x,mix(a.x,b.x,.79)+arm.s*.022,precision);
+      c2.y = mix(c2.y,mix(a.y,b.y,.79)+.055*lift,precision);
+      c2.z = mix(c2.z,b.z-(b.z-a.z)*.13,precision);
     }
     // The paw points the way the forearm travels, and sits just past the end of the arm.
     const yaw = Math.atan2(b.x - c2.x, b.z - c2.z);

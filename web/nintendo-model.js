@@ -267,14 +267,16 @@
       }
       if(!plan?.target||!this.buttonTop(plan.target,contact)) {
         // Tuck the idle paw beside the chest, behind the controller rather than on its edge.
-        out.set(group.position.x+side*.49,1.13,.63);
+        // The idle paws sit below their shoulders, close to the chest.
+        // Do not park them outside the shoulders or above the wrist line.
+        out.set(group.position.x+side*.38,1.00,.57);
         return 5.5;
       }
       center.copy(contact);
       // Cover a pair of close controls, never average distant keys into empty space.
       // For more than two simultaneous presses use the latest primary plus nearest held cap.
       if(!plan.stick) {
-        let best=.155,found=false;
+        let best=.13,found=false;
         for(const n of plan.held) if(n!==plan.target&&this.buttonTop(n,neighbor)) {
           const d=contact.distanceTo(neighbor);
           if(d<best){best=d;center.copy(neighbor);found=true;}
@@ -288,8 +290,8 @@
       // Keep the bean above the actual top surface, including the raised stick cap.
       const tap=plan.down&&plan.heldFor<.07&&rapid?(plan.phase? .006:0):0;
       out.copy(center).addScaledVector(topNormal,lift+tap);
-      if(rear) out.x+=side*.035;
-      if(shoulder) out.z+=.045;
+      if(rear) out.x+=side*.015;
+      if(shoulder) out.z+=.025;
       return fast?14:rapid?11:9;
     },
     pawIsActive(side) { return !!plans[side>0?0:1]?.target; },
