@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var clipboardHUD = CatClipboardHUD(app: self)
     lazy var feedbackOverlay = KeyCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
+    private let nintendoController = NintendoControllerManager()
 
     var scale: CGFloat {
         get { CGFloat(defaults.object(forKey: "catScale") as? Double ?? 0.9) }
@@ -217,9 +218,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(t, forMode: .common)
         timer = t
         updater.start()
+        if statusReports { startNintendoController() }
+    }
+
+    private func startNintendoController() {
+        nintendoController.onEvent = { [weak self] event in
+            guard let self else { return }
+            guard let data = try? JSONSerialization.data(withJSONObject: event),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: \(json)}))")
+            if let kind = event["kind"] as? String,
+               kind == "connected" || kind == "disconnected" {
+                NSLog("KeyCat Nintendo: %@", kind)
+            }
+        }
+        nintendoController.onButtonDown = { [weak self] name in
+            guard let self, self.statusReports, !self.privacy else { return }
+            self.inputStatistics.record("controller_button", name, "nintendo_usb")
+        }
+        nintendoController.onDiagnostic = { message in
+            NSLog("KeyCat Nintendo: %@", message)
+        }
+        nintendoController.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        nintendoController.stop()
         feedbackOverlay.reset()
 
         adjustmentMonitor.reset()
@@ -258,6 +282,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
+        if statusReports { nintendoController.sendSnapshot() }
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())

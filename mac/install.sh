@@ -55,6 +55,11 @@ if otool -L "$BUILT/Contents/MacOS/KeyCat" | sed -n '/^[[:space:]]/p' | awk '{pr
     echo "An external dynamic library dependency was found" >&2
     exit 1
 fi
+for helper in NintendoHIDStream NintendoUSBInterface1; do
+    [ -x "$BUILT/Contents/MacOS/$helper" ]
+    lipo -verify_arch arm64 x86_64 "$BUILT/Contents/MacOS/$helper"
+    codesign --verify --strict "$BUILT/Contents/MacOS/$helper"
+done
 codesign --verify --deep --strict --verbose=2 "$BUILT"
 
 STAGE="$(mktemp -d "$DEST/.KeyCat-install.XXXXXX")"

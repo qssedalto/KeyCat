@@ -14,5 +14,11 @@ lipo -create build/arch/KeyCat-arm64 build/arch/KeyCat-x86_64 -output "$APP/Cont
 cp mac/Info.plist "$APP/Contents/Info.plist"
 cp mac/KeyCat.icns "$APP/Contents/Resources/KeyCat.icns"
 ditto web "$APP/Contents/Resources/web"
+zsh mac/nintendo/build-helpers.sh "$APP/Contents/MacOS"
+for helper in NintendoHIDStream NintendoUSBInterface1; do
+    lipo -verify_arch arm64 x86_64 "$APP/Contents/MacOS/$helper"
+done
+mkdir -p "$APP/Contents/Resources/licenses"
+cp mac/nintendo/JoyConDecoder-LICENSE.txt "$APP/Contents/Resources/licenses/"
 sh mac/sign.sh "$APP"
 echo "built $APP"
