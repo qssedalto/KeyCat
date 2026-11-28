@@ -1,123 +1,166 @@
-// Stylized Switch 2 Pro-style controller. Original geometry; no external assets.
+// Original stylized Pro-style controller; local coordinates follow the player's view.
+// Caps use opaque textures mapped onto their actual surfaces: no overlapping text planes.
 'use strict';
 (() => {
-  const { V, approach } = K;
+  const { approach } = K;
   const group = new THREE.Group();
-  // Face the player (the cat), not the viewer. Lift clear of the hind paws.
-  group.position.set(0.02, 0.76, 0.70);
-  group.rotation.set(0.16, Math.PI, 0);
-  group.scale.setScalar(0.94);
+  group.position.set(0.02, 0.72, 0.79);
+  group.rotation.set(0.27, Math.PI, 0);
+  group.scale.setScalar(0.87);
   group.visible = false;
   K.scene.add(group);
-  const sphere = new THREE.SphereGeometry(1, 24, 16);
-  const edge = K.flat('#252a31');
-  function oval(parent, x,y,z, sx,sy,sz, mat, tilt=0) {
-    const mesh = new THREE.Mesh(sphere, mat);
-    mesh.position.set(x,y,z); mesh.scale.set(sx,sy,sz); mesh.rotation.y = tilt;
-    parent.add(mesh); return mesh;
-  }
-  // One continuous, rounded shell instead of intersecting ellipsoids.
-  // Shape coordinates are controller-local X and -Z; extrusion points up (+Y).
   const outline = new THREE.Shape();
-  outline.moveTo(-.34,.22);
-  outline.bezierCurveTo(-.46,.23,-.50,.13,-.51,.025);
-  outline.bezierCurveTo(-.54,-.11,-.59,-.26,-.51,-.35);
-  outline.bezierCurveTo(-.44,-.43,-.34,-.36,-.285,-.23);
-  outline.bezierCurveTo(-.23,-.11,-.15,-.13,0,-.13);
-  outline.bezierCurveTo(.15,-.13,.23,-.11,.285,-.23);
-  outline.bezierCurveTo(.34,-.36,.44,-.43,.51,-.35);
-  outline.bezierCurveTo(.59,-.26,.54,-.11,.51,.025);
-  outline.bezierCurveTo(.50,.13,.46,.23,.34,.22);
-  outline.quadraticCurveTo(0,.19,-.34,.22);
+  outline.moveTo(-.12,.205);
+  outline.bezierCurveTo(-.23,.205,-.28,.237,-.39,.226);
+  outline.bezierCurveTo(-.49,.217,-.535,.139,-.55,.032);
+  outline.bezierCurveTo(-.575,-.116,-.61,-.267,-.542,-.351);
+  outline.bezierCurveTo(-.483,-.424,-.384,-.399,-.33,-.304);
+  outline.bezierCurveTo(-.29,-.234,-.26,-.166,-.18,-.132);
+  outline.bezierCurveTo(-.085,-.10,.085,-.10,.18,-.132);
+  outline.bezierCurveTo(.26,-.166,.29,-.234,.33,-.304);
+  outline.bezierCurveTo(.384,-.399,.483,-.424,.542,-.351);
+  outline.bezierCurveTo(.61,-.267,.575,-.116,.55,.032);
+  outline.bezierCurveTo(.535,.139,.49,.217,.39,.226);
+  outline.bezierCurveTo(.28,.237,.23,.205,.12,.205);
+  outline.quadraticCurveTo(0,.19,-.12,.205);
   outline.closePath();
-  function shellLayer(y,depth,bevel,top,side,scale=1) {
-    const g=new THREE.ExtrudeGeometry(outline,{depth,bevelEnabled:true,bevelThickness:bevel,bevelSize:bevel,bevelSegments:3,curveSegments:20,steps:1});
+  function shell(y,depth,bevel,top,side,scale=1) {
+    const g = new THREE.ExtrudeGeometry(outline,{depth,bevelEnabled:true,bevelThickness:bevel,bevelSize:bevel,bevelSegments:4,curveSegments:24,steps:1});
     g.rotateX(-Math.PI/2);
-    const mesh=new THREE.Mesh(g,[K.flat(top),K.flat(side)]);
-    mesh.scale.set(scale,1,scale); mesh.position.y=y; group.add(mesh); return mesh;
+    const mesh = new THREE.Mesh(g,[K.flat(top),K.flat(side)]);
+    mesh.scale.set(scale,1,scale); mesh.position.y=y; group.add(mesh);
   }
-  // Thin pale perimeter separates the controller from dark fur; it is not a white body.
-  shellLayer(-.079,.025,.020,'#a6aab0','#9ca0a8',1.026);
-  shellLayer(-.061,.128,.020,'#484d56','#30353d');
-  // Small center mark and shoulder housings; no large floating center oval.
-  for(const side of [-1,1]) {
-    oval(group,side*.35,.044,-.182,.15,.043,.055,edge);
-  }
+  shell(-.080,.045,.014,'#33363d','#292c32',1.018);
+  shell(-.035,.080,.021,'#555962','#41454e');
+  // Fine contour along the face, rather than a thick pale strip below the shell.
+  const contour = outline.getPoints(96).map(p=>new THREE.Vector3(p.x,.068,-p.y));
+  group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(contour),
+    new THREE.LineBasicMaterial({color:'#8c9097'})));
+
   const buttons = new Map(), pulses = new Map();
-  const baseColor = new THREE.Color('#20242b'), pressColor = new THREE.Color('#a5d68a');
-  function label(parent, name, y, size) {
-    const canvas = document.createElement('canvas'); canvas.width=128; canvas.height=128;
-    const ctx=canvas.getContext('2d'); ctx.clearRect(0,0,128,128);
-    ctx.fillStyle='#eeeeef'; ctx.font='bold 66px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
-    ctx.fillText(name,64,66,112);
-    const tex = new THREE.CanvasTexture(canvas); tex.minFilter=THREE.LinearFilter;
-    const mesh=new THREE.Mesh(new THREE.PlaneGeometry(size,size),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));
-    mesh.rotation.x=-Math.PI/2; mesh.position.y=y; parent.add(mesh);
+  const dark = new THREE.Color('#24272d'), lit = new THREE.Color('#739b72');
+  const sphere = new THREE.SphereGeometry(1,24,16);
+  function oval(parent,x,y,z,sx,sy,sz,material) {
+    const mesh=new THREE.Mesh(sphere,material); mesh.position.set(x,y,z);
+    mesh.scale.set(sx,sy,sz); parent.add(mesh); return mesh;
   }
-  function button(name,x,y,z,r=.038, mark=name) {
+  function capTexture(mark,pressed) {
+    const canvas=document.createElement('canvas'); canvas.width=128; canvas.height=128;
+    const ctx=canvas.getContext('2d');
+    ctx.fillStyle=pressed?'#739b72':'#24272d'; ctx.fillRect(0,0,128,128);
+    ctx.fillStyle='#f0f0ee'; ctx.font='600 68px sans-serif';
+    ctx.textAlign='center'; ctx.textBaseline='middle';
+    ctx.fillText(mark,64,65,106);
+    const tex=new THREE.CanvasTexture(canvas);
+    tex.minFilter=THREE.LinearMipmapLinearFilter;
+    tex.magFilter=THREE.LinearFilter;
+    tex.anisotropy=Math.min(4,K.renderer.capabilities.getMaxAnisotropy());
+    return tex;
+  }
+  // Set cap UVs in controller-local player orientation. Keep glyphs on the cap itself.
+  function capUV(geo,materialIndex,halfX,halfZ) {
+    const p=geo.attributes.position, uv=geo.attributes.uv, idx=geo.index;
+    const visited=new Set();
+    for(const g of geo.groups) if(g.materialIndex===materialIndex) {
+      for(let j=g.start;j<g.start+g.count;j++) {
+        const i=idx?idx.getX(j):j;
+        if(visited.has(i)) continue; visited.add(i);
+        uv.setXY(i,.5+p.getX(i)/(2*halfX),.5-p.getZ(i)/(2*halfZ));
+      }
+    }
+    uv.needsUpdate=true;
+  }
+  function button(name,x,y,z,r,mark='',square=false) {
     const holder=new THREE.Group(); holder.position.set(x,y,z); group.add(holder);
-    const mat=K.flat('#20242b');
-    const mesh=new THREE.Mesh(new THREE.CylinderGeometry(r,r*1.08,.023,24),mat);
-    holder.add(mesh); if(mark) label(holder,mark,.0125,r*1.65);
-    buttons.set(name,{holder,mat,y,depth:0}); return holder;
+    const side=K.flat('#24272d'), top=K.flat('#24272d');
+    const geo=square?new THREE.BoxGeometry(r*2,.025,r*2):new THREE.CylinderGeometry(r,r*1.06,.025,32);
+    const topIndex=square?2:1;
+    let normal=null, pressed=null;
+    if(mark) {
+      capUV(geo,topIndex,r,r);
+      normal=capTexture(mark,false); pressed=capTexture(mark,true);
+      top.color.set('#ffffff'); top.map=normal; top.needsUpdate=true;
+    }
+    const mats=Array(square?6:3).fill(side); mats[topIndex]=top;
+    holder.add(new THREE.Mesh(geo,mats));
+    buttons.set(name,{holder,side,top,normal,pressed,y,depth:0,on:false});
   }
-  for(const [n,x,z] of [['X',.32,-.145],['A',.403,-.062],['B',.32,.021],['Y',.237,-.062]]) button(n,x,.105,z,.036);
-  // Connected D-pad with separate responsive directional faces.
-  const dpad=new THREE.Mesh(new THREE.BoxGeometry(.065,.019,.065),edge);
-  dpad.position.set(-.205,.099,.071); group.add(dpad);
-  for(const [n,x,z,mark] of [['Up',-.205,.018,'▲'],['Right',-.152,.071,'▶'],['Down',-.205,.124,'▼'],['Left',-.258,.071,'◀']]) {
-    const holder=button(n,x,.105,z,.027,mark);
-    holder.children[0].geometry=new THREE.BoxGeometry(.053,.023,.053);
-  }
-  button('-',-.11,.106,-.13,.023,'−'); button('+',.11,.106,-.13,.023,'+');
-  button('Capture',-.078,.106,.017,.021,'□'); button('Home',.078,.106,.017,.021,'⌂'); button('C',.078,.106,.082,.021,'C');
-  for (const [name,x,z,y] of [['L',-.35,-.205,.077],['R',.35,-.205,.077],['ZL',-.44,-.197,.003],['ZR',.44,-.197,.003],['GL',-.43,.19,-.086],['GR',.43,.19,-.086]]) button(name,x,y,z,.041,name);
+  // Asymmetric layout, with compact face buttons and a single connected cross.
+  for(const [n,x,z] of [['X',.33,-.153],['A',.407,-.076],['B',.33,.001],['Y',.253,-.076]])
+    button(n,x,.087,z,.035,n);
+  const cross=new THREE.Mesh(new THREE.BoxGeometry(.052,.024,.052),K.flat('#24272d'));
+  cross.position.set(-.22,.086,.071); group.add(cross);
+  for(const [n,x,z,mark] of [['Up',-.22,.019,'▲'],['Right',-.168,.071,'▶'],['Down',-.22,.123,'▼'],['Left',-.272,.071,'◀']])
+    button(n,x,.086,z,.026,mark,true);
+  button('-',-.112,.085,-.136,.023,'−'); button('+',.112,.085,-.136,.023,'+');
+  button('Capture',-.077,.085,.010,.021,'□'); button('Home',.077,.085,.010,.021,'⌂');
+  button('C',.077,.085,.071,.021,'C');
+  // Shoulder/trigger and rear controls have no face glyphs showing through the housing.
+  for(const [name,x,y,z,r] of [['L',-.37,.049,-.221,.045],['R',.37,.049,-.221,.045],
+    ['ZL',-.42,-.013,-.224,.046],['ZR',.42,-.013,-.224,.046],
+    ['GL',-.44,-.096,.195,.043],['GR',.44,-.096,.195,.043]]) button(name,x,y,z,r);
   const sticks=[];
-  for(const [name,x,z] of [['L3',-.32,-.12],['R3',.24,.125]]) {
-    oval(group,x,.096,z,.077,.016,.077,K.flat('#b7bbc2'));
-    oval(group,x,.104,z,.067,.013,.067,edge);
-    const pivot=new THREE.Group(); pivot.position.set(x,.105,z); group.add(pivot);
-    const mat=K.flat('#20242b');
-    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.025,.03,.061,16),edge); shaft.position.y=.027; pivot.add(shaft);
-    oval(pivot,0,.055,0,.059,.021,.059,mat);
-    oval(pivot,0,.067,0,.047,.010,.047,K.flat('#383d45'));
-    sticks.push({name,pivot,mat,x,z,press:0});
+  for(const [name,x,z] of [['L3',-.34,-.122],['R3',.24,.108]]) {
+    oval(group,x,.072,z,.078,.019,.078,K.flat('#92969f'));
+    oval(group,x,.082,z,.064,.013,.064,K.flat('#292c32'));
+    const pivot=new THREE.Group(); pivot.position.set(x,.087,z); group.add(pivot);
+    const mat=K.flat('#24272d');
+    const shaft=new THREE.Mesh(new THREE.CylinderGeometry(.024,.029,.053,20),K.flat('#25282e'));
+    shaft.position.y=.024; pivot.add(shaft);
+    oval(pivot,0,.048,0,.060,.023,.060,mat);
+    const top=new THREE.Mesh(new THREE.CylinderGeometry(.046,.051,.009,32),K.flat('#393d44'));
+    top.position.y=.066; pivot.add(top);
+    sticks.push({name,pivot,mat,top,press:0});
   }
-  // Grip targets follow the controller pose. Short pulses survive sub-frame down/up edges.
-  const pawPulse=[0,0], left=new Set(['L','ZL','GL','L3','Up','Down','Left','Right','-','Capture']);
-  function active(name,state) { return state.buttons.has(name) || (pulses.get(name)||0)>0; }
+  // Small connection indicator: a subtle dot rather than a row of decorative lights.
+  oval(group,0,.072,-.165,.012,.005,.012,K.flat('#a3bda0'));
+  const left=new Set(['L','ZL','GL','L3','Up','Down','Left','Right','-','Capture']);
+  const pawPulse=[0,0], axes=[0,0,0,0], pawPress=[0,0];
+  function active(name,s) { return s.buttons.has(name)||(pulses.get(name)||0)>0; }
   K.nintendoProp={
     group,
     update(dt,visible) {
       group.visible=visible;
-      const api=window.KeyCatNintendo, s=api.state;
-      if(!visible) { pulses.clear(); pawPulse.fill(0); api.drainEdges(); return; }
-      for(const e of api.drainEdges()) if(e.down) { pulses.set(e.name,.13); pawPulse[left.has(e.name)?0:1]=.13; }
-      for(const [name,v] of pulses) { if(v<=dt)pulses.delete(name); else pulses.set(name,v-dt); }
-      for(let i=0;i<2;i++)pawPulse[i]=Math.max(0,pawPulse[i]-dt);
-      const a=s.axes;
-      group.rotation.z += ((a[0]+a[2])*.035-group.rotation.z)*approach(10,dt);
-      for(const [name,b] of buttons) {
-        const on=active(name,s);
-        b.depth += ((on?1:0)-b.depth)*approach(36,dt);
-        b.holder.position.y=b.y-.012*b.depth;
-        b.mat.color.copy(baseColor).lerp(pressColor,b.depth);
+      const api=window.KeyCatNintendo,s=api.state;
+      if(!visible) { pulses.clear(); pawPulse.fill(0); axes.fill(0); pawPress.fill(0); api.drainEdges(); return; }
+      for(const e of api.drainEdges()) if(e.down) {
+        pulses.set(e.name,.13); pawPulse[left.has(e.name)?0:1]=.13;
+      }
+      for(const [n,v] of pulses) { if(v<=dt)pulses.delete(n);else pulses.set(n,v-dt); }
+      for(let i=0;i<4;i++) {
+        const target=Number.isFinite(s.axes[i])?Math.max(-1,Math.min(1,s.axes[i])):0;
+        axes[i]+=(target-axes[i])*approach(16,dt);
+      }
+      for(let i=0;i<2;i++) {
+        pawPulse[i]=Math.max(0,pawPulse[i]-dt);
+        const down=[...s.buttons].some(n=>left.has(n)===(i===0));
+        pawPress[i]+=((down||pawPulse[i]>0?1:0)-pawPress[i])*approach(18,dt);
+      }
+      // No group rotation or translation from input. Only the relevant cap/stick moves.
+      for(const [n,b] of buttons) {
+        const on=active(n,s);
+        b.depth+=((on?1:0)-b.depth)*approach(32,dt);
+        b.holder.position.y=b.y-.009*b.depth;
+        b.side.color.copy(dark).lerp(lit,b.depth);
+        if(b.normal) {
+          if(b.on!==on) { b.top.map=on?b.pressed:b.normal; b.on=on; }
+        } else b.top.color.copy(b.side.color);
       }
       sticks.forEach((b,i)=>{
-        b.pivot.rotation.z += (-a[i*2]*.37-b.pivot.rotation.z)*approach(20,dt);
-        b.pivot.rotation.x += (-a[i*2+1]*.37-b.pivot.rotation.x)*approach(20,dt);
-        b.press+=((active(b.name,s)?1:0)-b.press)*approach(35,dt);
-        b.pivot.position.y=.105-.012*b.press;
-        b.mat.color.copy(baseColor).lerp(pressColor,b.press);
+        b.pivot.rotation.z+=(-axes[i*2]*.35-b.pivot.rotation.z)*approach(18,dt);
+        b.pivot.rotation.x+=(-axes[i*2+1]*.35-b.pivot.rotation.x)*approach(18,dt);
+        b.press+=((active(b.name,s)?1:0)-b.press)*approach(32,dt);
+        b.pivot.position.y=.087-.009*b.press;
+        b.mat.color.copy(dark).lerp(lit,b.press);
+        b.top.material.color.set('#393d44').lerp(lit,b.press);
       });
       group.updateMatrixWorld(true);
     },
     grip(side,out) {
-      // Screen-left paw belongs to the cat's right hand after the 180° turn.
-      const localSide=-side, i=localSide<0?0:1, s=window.KeyCatNintendo.state, a=s.axes;
-      const down=[...s.buttons].some(n=>left.has(n)===(i===0));
-      const tap=down || pawPulse[i]>0;
-      return out.set(localSide*.495+a[i*2]*.022,.043-(tap ? .023 : 0),.19-a[i*2+1]*.022).applyMatrix4(group.matrixWorld);
+      const localSide=-side,i=localSide<0?0:1;
+      // Small filtered thumb movement and a gentle press; the grip stays on its own handle.
+      return out.set(localSide*.53+axes[i*2]*.009,.012-.012*pawPress[i],.225-axes[i*2+1]*.009)
+        .applyMatrix4(group.matrixWorld);
     }
   };
 })();

@@ -1424,7 +1424,7 @@
       paw.limp = 0;
       paw.elbow.k = 0;
       paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
-      paw.aim.toes.lerp(tmp2.set(-paw.side * 0.80, 0.12, 0.58).normalize(), approach(12, dt));
+      paw.aim.toes.lerp(tmp2.set(-paw.side * 0.85, 0.12, 0.53).normalize(), approach(12, dt));
       paw.aim.top.lerp(tmp2.set(0, 1, 0), approach(12, dt));
       return;
     }
@@ -1956,7 +1956,7 @@
     const scEnv = sc ? smooth(0, 0.15, scU) * (1 - smooth(0.85, 1, scU)) : 0;
 
     // Body: the haunches stay planted; the spine bends towards whatever the busy paw reaches for.
-    const striking = Object.values(paws).find(p => p.key && (p.down || t - p.t0 < 0.3));
+    const striking = !controllerShown && Object.values(paws).find(p => p.key && (p.down || t - p.t0 < 0.3));
     let shift = 0, hunch = 0, squash = 0;
     const push = sc && sc.kind === 'push' ? beatOf(sc, t) : null;
     // Reaching for the cup counts from the lift until it has watched the cup go.
@@ -1979,7 +1979,7 @@
       hunch = 0.16;
     }
     // A burst of typing settles the cat into a rounder, lower loaf over the keys.
-    if (t - S.lastKey < 1.2) { hunch = Math.max(hunch, 0.12 + 0.06 * busyness); squash = Math.max(squash, 0.09 + 0.04 * busyness); }
+    if (!controllerShown && t - S.lastKey < 1.2) { hunch = Math.max(hunch, 0.12 + 0.06 * busyness); squash = Math.max(squash, 0.09 + 0.04 * busyness); }
     hunch += 0.1 * S.sleep;
     squash += 0.08 * S.sleep;
     // Yawning it stretches up tall.
@@ -2045,9 +2045,10 @@
     const innocent = push && push.b.kind === 'innocent';
     if (S.purr > 0.6) squash += 0.015 * Math.sin(S.breath * Math.PI * 4);
     P.padLean.step(padPose ? 1 : 0, dt);
-    P.shift.step(shift, dt);
-    P.hunch.step(hunch, dt);
-    P.squash.step(squash, dt);
+    // Keep shoulders quiet while gripping; keyboard/pointer monitoring stays active.
+    P.shift.step(controllerShown ? 0 : shift, dt);
+    P.hunch.step(controllerShown ? 0.06 : hunch, dt);
+    P.squash.step(controllerShown ? 0 : squash, dt);
     P.flinch.step(0, dt);
     const breathe = Math.sin(t * mix(2.1, 1.1, S.sleep)) * mix(0.012, 0.02, S.sleep);
     cat.bend.x = P.shift.x;
