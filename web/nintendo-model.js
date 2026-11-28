@@ -7,7 +7,9 @@
   // Keyboard body W = 2.41. Photo-based controller target W ≈ 1.29–1.34.
   // The cat faces the camera: local +X (player right) is screen left;
   // local +Z (near the player) projects up. Keep all inputs in player coordinates.
-  group.position.set(0.02, 0.68, 0.90);
+  const gripHome=new THREE.Vector3(0.02,0.68,0.90);
+  const floatHome=new THREE.Vector3(0.02,0.87,0.95);
+  group.position.copy(floatHome);
   group.rotation.set(0.36, Math.PI, 0);
   group.scale.setScalar(1.03);
   group.visible = false;
@@ -194,6 +196,8 @@
         api.drainEdges();return;
       }
       wasVisible=true;
+      // Pose choice alone changes placement; controller input never moves the shell.
+      group.position.copy(s.pose==='grip'?gripHome:floatHome);
       const edges=api.drainEdges();
       const t=performance.now()/1000;
       plans=scheduler.step(t,dt,s.buttons,s.axes,edges);
@@ -255,9 +259,9 @@
         return 6;
       }
       if(!plan?.target||!this.buttonTop(plan.target,contact)) {
-        // Rest beside the floating controller, clear of the visible control surface.
-        out.set(-side*.67,.025,.38).applyMatrix4(group.matrixWorld);
-        return 4.8;
+        // Tuck the idle paw beside the chest, behind the controller rather than on its edge.
+        out.set(group.position.x+side*.46,1.05,.36);
+        return 5.5;
       }
       center.copy(contact);
       // Cover a pair of close controls, never average distant keys into empty space.
@@ -271,12 +275,13 @@
         if(found)center.lerp(contact,.5);
       }
       const fast=plan.rate>=16, rapid=plan.rate>=8;
-      const lift=plan.down?(fast? .073:.066):plan.stick? .074:rapid? .100:.142;
+      const lift=plan.down?(fast? .055:.050):plan.stick? .055:rapid? .082:.112;
       // On repeated same-key taps, a tiny alternating lift avoids a rigid held pose.
-      const tap=plan.down&&plan.heldFor<.07&&rapid?(plan.phase? .007:0):0;
+      const tap=plan.down&&plan.heldFor<.07&&rapid?(plan.phase? .006:0):0;
       out.copy(center).addScaledVector(topNormal,lift+tap);
       return fast?14:rapid?11:9;
     },
+    pawIsActive(side) { return !!plans[side>0?0:1]?.target; },
     grip(side,out) {
       const localSide=-side,i=localSide<0?0:1;
       // Small filtered thumb movement and a gentle press; the grip stays on its own handle.

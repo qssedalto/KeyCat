@@ -1450,7 +1450,9 @@
       paw.elbow.k = 0;
       paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
       const gripping = window.KeyCatNintendo.state.pose === 'grip';
-      paw.aim.toes.lerp(tmp2.set(-paw.side * (gripping ? 0.85 : 0.38), 0.12, gripping ? 0.53 : 0.92).normalize(), approach(14, dt));
+      const active = K.nintendoProp.pawIsActive(paw.side);
+      // The idle wrist hangs naturally by the chest; only active paws point at the controls.
+      paw.aim.toes.lerp(tmp2.set(-paw.side * (gripping ? 0.85 : active ? 0.22 : 0.12), gripping || active ? 0.08 : -0.76, gripping ? 0.53 : active ? 0.97 : 0.48).normalize(), approach(14, dt));
       paw.aim.top.lerp(tmp2.set(0, 1, 0), approach(12, dt));
       return;
     }
@@ -2336,7 +2338,12 @@
       fx.sprite.scale.set(s, s, 1);
       fx.sprite.material.opacity = fx.kind === 'bang' ? 1 - smooth(0.5, 1, u) : fx.kind === 'dust' ? 0.9 * (1 - u) : 1 - smooth(0.6, 1, u);
     }
-    for (const arm of cat.arms) { const p = arm.s < 0 ? paws.L : paws.R; cat.updateArm(arm, p.pos, p.limp, p.elbow, p.aim); }
+    for (const arm of cat.arms) {
+      const p = arm.s < 0 ? paws.L : paws.R;
+      const precision = controllerShown && window.KeyCatNintendo.state.pose === 'float' ? 1 : 0;
+      p.controllerPrecision = mix(p.controllerPrecision || 0, precision, approach(12,dt));
+      cat.updateArm(arm,p.pos,p.limp,p.elbow,p.aim,p.controllerPrecision);
+    }
 
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i], age = t - p.t0;
