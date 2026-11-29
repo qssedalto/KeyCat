@@ -10,10 +10,10 @@ final class NintendoControllerManager {
     private var device: String?, connected = Set<String>()
     // Registry IDs identify each attachment; keep the activation guard across reader restarts.
     private var attemptedDevice: String?
-    private var attachedAt = 0.0, nextActivationCheck = 0.0, lastReport: Double?, state: NintendoUSB09State?
+    private var activationFailures = 0
+    private var nextActivationCheck = 0.0
+    private var attachedAt = 0.0, lastReport: Double?, state: NintendoUSB09State?
     private var axesDirty = false, announced = false
-    // Activation is a bounded fallback, not a competing game driver.
-    var canActivateUSB: (() -> Bool)?
     var calibration = NintendoStickCalibration()
     var onEvent: (([String: Any]) -> Void)?
     // Wire to existing statistics privacy gates; only physical new down edges arrive here.
@@ -93,7 +93,7 @@ final class NintendoControllerManager {
             if device == nil { select(id) }
         case "disconnected":
             connected.remove(id)
-            if attemptedDevice == id { attemptedDevice = nil }
+            if attemptedDevice == id { attemptedDevice = nil; activationFailures = 0; nextActivationCheck = 0 }
             if device == id {
                 resetDevice(); device = nil
                 if let next = connected.sorted().first { select(next) }
@@ -120,8 +120,8 @@ final class NintendoControllerManager {
     }
     private func accept(_ next: NintendoUSB09State) {
         lastReport = now
-        // A valid stream already exists; don't send activation later for the same attachment.
-        attemptedDevice = device
+        // Valid reports cancel pending initialization; do not write to a healthy stream.
+        attemptedDevice = device; activationFailures = 0; nextActivationCheck = now+2
         if let old = state {
             for edge in next.edges(from: old.mask) {
                 emit(["kind":"button", "name":edge.name, "down":edge.down])
@@ -135,7 +135,10 @@ final class NintendoControllerManager {
         state = next; axesDirty = true
     }
     private func select(_ id: String) {
-        device = id; attachedAt = now; nextActivationCheck = now+1; lastReport = nil
+        device = id; attachedAt = now; lastReport = nil
+        if attemptedDevice != id {
+            attemptedDevice = id; activationFailures = 0; nextActivationCheck = now+2
+        }
     }
     private func resetDevice() {
         if announced { emit(["kind":"disconnected"]) }
@@ -154,9 +157,12 @@ final class NintendoControllerManager {
                 readerEnded(delay:1)
                 return
             }
-            if now >= nextActivationCheck && attemptedDevice != id && connected.count == 1 && activation == nil {
-                nextActivationCheck = now+1
-                if canActivateUSB?() == true { attemptedDevice = id; activate() }
+            // Steam may enumerate the device without initializing USB report 0x09.
+            // The helper refuses exclusive owners, opens only interface 1 without seize,
+            // and verifies the single known activation response before closing.
+            if now >= nextActivationCheck && attemptedDevice == id && activationFailures < 2 && connected.count == 1 && activation == nil {
+                activationFailures += 1; nextActivationCheck = now+4
+                activate()
             }
         }
         if axesDirty, let s = state {
@@ -165,6 +171,7 @@ final class NintendoControllerManager {
     }
     private func activate() {
         guard let root = Bundle.main.executableURL?.deletingLastPathComponent() else { return }
+        let requestedDevice = device
         let p = Process(); p.executableURL = root.appendingPathComponent("NintendoUSBInterface1")
         p.arguments = ["--activate-hid-once"]
         p.standardOutput = FileHandle.standardError; p.standardError = FileHandle.standardError
@@ -172,6 +179,11 @@ final class NintendoControllerManager {
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.activation === ended else { return }
                 self.activation = nil
+                // Never retry a successful command for an attachment unless a valid
+                // stream subsequently starts and later stalls. Wait for reports instead.
+                if self.device == requestedDevice && ended.terminationStatus == 0 && self.lastReport == nil {
+                    self.activationFailures = 2
+                }
                 self.onDiagnostic?("USB activation exit \(ended.terminationStatus); valid HID reports determine success")
             }
         }

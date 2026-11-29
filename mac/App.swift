@@ -112,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard statusReports, !nintendoDiagnosticBusy else { return }
         nintendoController.stop()
         startNintendoController()
-        nintendoResult = "已请求重新连接共享 HID 观察器。拔插或报告中断会自动恢复；Steam 运行时不抢占 USB 激活接口。"
+        nintendoResult = "已请求重新连接共享 HID 观察器。缺少有效报告时将尝试受保护的 USB 初始化（含 Steam 运行期间）；不抢占独占接口。"
         settings.refreshController()
     }
     func runNintendoSwitch2TransportCheck() {
@@ -358,8 +358,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nintendoController.onDiagnostic = { message in
             NSLog("KeyCat Nintendo: %@", message)
         }
-        // Only initialize USB while Steam is not running. Shared HID observation remains active.
-        nintendoController.canActivateUSB = { [weak self] in self?.steamAlreadyRunning() == false }
         nintendoController.start()
     }
 
