@@ -84,6 +84,10 @@ func safelyUnpublished(_ rows:[String:[String]]) -> Bool {
 if CommandLine.arguments == [CommandLine.arguments[0],"--self-test"] {
     precondition(gainValue(0,300,30)==0 && gainValue(65535,300,30)==255)
     precondition(gainValue(6553,200,15)==51 && gainValue(1,200,15)==39)
+    let request=try! JSONDecoder().decode(Feedback.self,from:Data(#"{"type":"SetRumble","intensities":{"lowFrequency":6553,"highFrequency":0},"durationMilliseconds":50}"#.utf8))
+    precondition(request.type=="SetRumble" && request.durationMilliseconds==50)
+    precondition(gainValue(request.intensities?["lowFrequency"] ?? 0,200,15)==51)
+    precondition(gainValue(request.intensities?["highFrequency"] ?? 0,200,15)==0)
     precondition(!safelyUnpublished(parseRows("publication\tpublished\t\nserving-route\tvirtual-hid")))
     precondition(!safelyUnpublished(parseRows("publication\tnot-published\tsuppressed\nserving-route\tvirtual-hid")))
     precondition(safelyUnpublished(parseRows("publication\tnot-published\toutput-disabled\nserving-route\toutput-disabled\tuser-disabled")))
@@ -142,8 +146,8 @@ final class Bridge {
             let (hc,listing)=try command(["list"],executable:"/usr/bin/hidutil")
             let duplicates=listing.split(whereSeparator:\.isNewline).contains { line in
                 let fields=line.lowercased().split(whereSeparator:\.isWhitespace)
-                return fields.count>1 && ["0x45e","0x045e"].contains(fields[0]) &&
-                       ["0xb13","0x0b13","0x28e","0x028e"].contains(fields[1])
+                return fields.count>1 && ["0x45e","0x045e"].contains(String(fields[0])) &&
+                       ["0xb13","0x0b13","0x28e","0x028e"].contains(String(fields[1]))
             }
             guard hc==0,!duplicates,GCController.controllers().isEmpty else {
                 status("增强模式未启动：macOS 已存在游戏控制器。请退出 Steam 和游戏，避免重复虚拟设备。")

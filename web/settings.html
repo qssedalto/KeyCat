@@ -127,7 +127,7 @@ window.initControllerSettings = state => {
   document.getElementById('keyboardSwapXY').checked=state.keyboardSwapXY;
   document.getElementById('keyboardFaceLayout').textContent=(state.keyboardSwapAB?'A 跳跃 Z，B 绑定 A':'B 跳跃 Z，A 绑定 A')+'；'+(state.keyboardSwapXY?'X 攻击 X，Y 琴 D':'Y 攻击 X，X 琴 D')+'。';
   document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 KeyCat。';
-  for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy;
+  for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy || (id!=='switch2TransportCheck' && running);
 };
 document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));
 document.getElementById('reconnectController').addEventListener('click',()=>send({controller:{reconnect:true}}));
