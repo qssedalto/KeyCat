@@ -70,6 +70,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var nintendoAxes = [0, 0, 0, 0]
     private var nintendoGaming = false
     private var nintendoLastGamePoll: TimeInterval = -100
+    var nintendoInputPreference: String {
+        get { defaults.string(forKey:"nintendoInputPreference") == "ojd" ? "ojd" : "native" }
+        set {
+            let value = newValue == "ojd" ? "ojd" : "native"
+            guard value != nintendoInputPreference else { return }
+            defaults.set(value,forKey:"nintendoInputPreference")
+            nintendoController.stop()
+            if statusReports { startNintendoController() }
+        }
+    }
     var nintendoGamePreference: String {
         get { defaults.string(forKey: "nintendoGamePreference") ?? "auto" }
         set {
@@ -284,12 +294,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         nintendoController.onButtonDown = { [weak self] name in
             guard let self, self.statusReports, !self.privacy else { return }
-            self.inputStatistics.record("controller_button", name, "nintendo_usb")
+            self.inputStatistics.record("controller_button", name, self.nintendoInputPreference == "ojd" ? "nintendo_ojd" : "nintendo_usb")
         }
         nintendoController.onDiagnostic = { message in
             NSLog("KeyCat Nintendo: %@", message)
         }
-        nintendoController.start()
+        nintendoController.start(ojd:nintendoInputPreference == "ojd")
     }
 
     func applicationWillTerminate(_ notification: Notification) {

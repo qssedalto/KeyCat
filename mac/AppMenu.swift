@@ -79,7 +79,9 @@ extension AppDelegate {
         menu.addItem(secondCatMenu())
         menu.addItem(group("游戏手柄", [
             note(nintendoConnected ? "Nintendo Pro 2：已收到输入" : "Nintendo Pro 2：未连接或等待输入"),
-            note(nintendoConnected ? "摇杆原始值 L: \(nintendoAxes[0]), \(nintendoAxes[1]) · R: \(nintendoAxes[2]), \(nintendoAxes[3])" : "摇杆：无有效报告"),
+            note(nintendoConnected ? "\(nintendoInputPreference == "ojd" ? "摇杆换算值" : "摇杆原始值") L: \(nintendoAxes[0]), \(nintendoAxes[1]) · R: \(nintendoAxes[2]), \(nintendoAxes[3])" : "摇杆：无有效报告"),
+            submenu("输入来源", [("KeyCat 原生 USB", "native"), ("OpenJoystickDriver 订阅", "ojd")],
+                    selected: nintendoInputPreference) { $0.nintendoInputPreference = $1 },
             submenu("动画模式", [("自动检测 Steam 游戏", "auto"), ("手动手柄模式", "on"), ("仅统计，不切换", "off")],
                     selected: nintendoGamePreference) { $0.nintendoGamePreference = $1 },
             submenu("手柄操作姿势", [("悬浮 · 伸爪按键", "float"), ("双爪握持", "grip")],

@@ -10,6 +10,7 @@ final class NintendoControllerManager {
     private var device: String?, connected = Set<String>(), attempted = false
     private var attachedAt = 0.0, lastReport: Double?, state: NintendoUSB09State?
     private var axesDirty = false, announced = false
+    private var useOJD = false
     var calibration = NintendoStickCalibration()
     var onEvent: (([String: Any]) -> Void)?
     // Wire to existing statistics privacy gates; only physical new down edges arrive here.
@@ -17,28 +18,39 @@ final class NintendoControllerManager {
     var onDiagnostic: ((String) -> Void)?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    func start() {
+    func start(ojd: Bool = false) {
         precondition(Thread.isMainThread)
         guard monitor == nil else { return }
         let token = UUID(); generation = token
         guard let root = Bundle.main.executableURL?.deletingLastPathComponent() else { return }
         let process = Process(), output = Pipe()
-        process.executableURL = root.appendingPathComponent("NintendoHIDStream")
+        useOJD = ojd
+        if ojd {
+            let cli = "/usr/local/bin/ojd"
+            guard FileManager.default.isExecutableFile(atPath: cli) else {
+                onDiagnostic?("OJD CLI not installed at /usr/local/bin/ojd"); return
+            }
+            process.executableURL = URL(fileURLWithPath: cli)
+            process.arguments = ["controller","watch","--all","--json","--timeout","5"]
+            onDiagnostic?("OJD input subscription; native HID and USB activation disabled")
+        } else {
+            process.executableURL = root.appendingPathComponent("NintendoHIDStream")
+        }
         process.standardOutput = output
         process.standardError = FileHandle.standardError
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.generation == token else { return }
-                if chunk.isEmpty { self.stop(); return }
+                if chunk.isEmpty { self.readerEnded(); return }
                 self.consume(chunk)
             }
         }
         process.terminationHandler = { [weak self] p in
             DispatchQueue.main.async { [weak self] in
                 guard let self = self, self.generation == token else { return }
-                self.onDiagnostic?("HID helper exited: \(p.terminationStatus)")
-                self.stop()
+                self.onDiagnostic?("Controller reader exited: \(p.terminationStatus)")
+                self.readerEnded()
             }
         }
         do {
@@ -48,6 +60,17 @@ final class NintendoControllerManager {
         } catch {
             output.fileHandleForReading.readabilityHandler = nil
             onDiagnostic?("HID helper launch failed: \(error)")
+        }
+    }
+    private func readerEnded() {
+        let retry = useOJD
+        stop()
+        let token = generation
+        if retry {
+            DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in
+                guard let self = self, self.generation == token else { return }
+                self.start(ojd:true)
+            }
         }
     }
     func stop() {
@@ -63,7 +86,9 @@ final class NintendoControllerManager {
         data.append(chunk)
         while let end = data.firstIndex(of: 10) {
             let line = Data(data[..<end]); data.removeSubrange(...end)
-            if let m = try? JSONDecoder().decode(Message.self, from: line) { receive(m) }
+            if useOJD {
+                if let event = try? JSONDecoder().decode(NintendoOJDWatch.self,from:line) { receiveOJD(event) }
+            } else if let m = try? JSONDecoder().decode(Message.self, from: line) { receive(m) }
         }
         if data.count > 8192 { data.removeAll(); onDiagnostic?("Malformed helper output") }
     }
@@ -87,20 +112,46 @@ final class NintendoControllerManager {
                 guard let a = nibble(chars[i]), let b = nibble(chars[i+1]) else { return }; bytes.append(a*16+b)
             }
             guard let next = NintendoUSB09State.decode(bytes) else { return }
-            lastReport = now
-            if let old = state {
-                for edge in next.edges(from: old.mask) {
-                    emit(["kind":"button", "name":edge.name, "down":edge.down])
-                    if edge.down { onButtonDown?(edge.name) }
-                }
-            } else {
-                // A held button at attachment is a snapshot, not a counted physical edge.
-                announced = true; emit(["kind":"connected"])
-                emit(["kind":"snapshot", "buttons":next.buttons])
-            }
-            state = next; axesDirty = true
+            accept(next)
         default: break
         }
+    }
+    private func receiveOJD(_ event: NintendoOJDWatch) {
+        let object = event.object
+        guard object.isNintendoUSB else { return }
+        let id = object.id
+        switch event.type {
+        case "ADDED":
+            connected.insert(id)
+            if device == nil { select(id) }
+        case "DELETED":
+            connected.remove(id)
+            if device == id {
+                resetDevice(); device = nil
+                if let next = connected.sorted().first { select(next) }
+            }
+        case "MODIFIED":
+            connected.insert(id)
+            if device == nil { select(id) }
+            guard device == id, let input = object.input else { return }
+            if input.connection?.isConnected == false { resetDevice(); return }
+            accept(input.state(previousMask:state?.mask))
+        default: break
+        }
+    }
+    private func accept(_ next: NintendoUSB09State) {
+        lastReport = now
+        if let old = state {
+            for edge in next.edges(from: old.mask) {
+                emit(["kind":"button", "name":edge.name, "down":edge.down])
+                if edge.down { onButtonDown?(edge.name) }
+            }
+        } else {
+            // A held button at attachment is a snapshot, not a counted physical edge.
+            announced = true; emit(["kind":"connected"])
+            emit(["kind":"snapshot", "buttons":next.buttons])
+        }
+        state = next; axesDirty = true
     }
     private func select(_ id: String) {
         device = id; attachedAt = now; attempted = false; lastReport = nil
@@ -111,11 +162,12 @@ final class NintendoControllerManager {
     }
     private func tick() {
         guard device != nil else { return }
-        if let last = lastReport, now-last > 1.5 {
+        // OJD emits changes only; unchanged or held controls are not a timeout.
+        if !useOJD, let last = lastReport, now-last > 1.5 {
             resetDevice(); attempted = true
             onDiagnostic?("Input timed out; waiting for reports or reconnection")
         }
-        if lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil {
+        if !useOJD && lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil {
             attempted = true; activate()
         }
         if axesDirty, let s = state {
