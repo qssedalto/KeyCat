@@ -70,154 +70,66 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var nintendoAxes = [0, 0, 0, 0]
     private var nintendoGaming = false
     private var nintendoLastGamePoll: TimeInterval = -100
-    private(set) var nintendoOJDBusy = false
-    private(set) var nintendoOJDResult = "点击检查驱动状态。"
+    private(set) var nintendoDiagnosticBusy = false
+    private(set) var nintendoResult = "USB 连接手柄后，使用任天堂直连启动 Steam。"
     private(set) var nintendoPhysicalButtons = Set<String>()
-    private var steamCompatibleProcess: Process?
-    func runNintendoSwitch2TransportCheck() {
-        guard !nintendoOJDBusy else { return }
-        nintendoOJDBusy = true
-        nintendoOJDResult = "正在检查 USB / HID 注册表…"
-        settings.refreshController()
-        let source = nintendoInputPreference
-        let connected = nintendoConnected
-        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let result = NintendoSwitch2Transport.inspect() +
-                "\nKeyCat 输入源：\(source)，检查开始时有效输入：\(connected ? "有" : "无")"
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.nintendoOJDBusy = false
-                self.nintendoOJDResult = result
-                self.settings.refreshController()
-            }
-        }
-    }
-    func runNintendoSwitch2SelfTest() {
-        guard !nintendoOJDBusy else { return }
-        nintendoOJDBusy = true
-        nintendoOJDResult = "正在离线验证 Switch 2 USB 0x09 协议…"
-        settings.refreshController()
-        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let test = NintendoSwitch2Report.selfTest()
-            let result = "Switch 2 USB 0x09：\(test.passed) 通过，\(test.failures.count) 失败\n" +
-                test.failures.joined(separator:"\n") +
-                "\n离线编码验证，不发布设备。不改变当前 OJD / Steam 设置。\n原生 USB 模拟还需真实 Bulk 接口及授权，陀螺仪、电量未实现。"
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.nintendoOJDBusy = false
-                self.nintendoOJDResult = result
-                self.settings.refreshController()
-            }
-        }
-    }
-    var nintendoLetterLayout: Bool {
-        get { defaults.object(forKey:"nintendoLetterLayout") as? Bool ?? true }
-        set { defaults.set(newValue,forKey:"nintendoLetterLayout") }
-    }
-    var nintendoExtraMapping: [String:String] {
-        get { defaults.dictionary(forKey:"nintendoExtraMapping") as? [String:String] ?? [:] }
-        set { defaults.set(newValue,forKey:"nintendoExtraMapping") }
-    }
-    private var nintendoMappingID: UUID {
-        if let value = defaults.string(forKey:"nintendoMappingID"), let id = UUID(uuidString:value) { return id }
-        let id = UUID()
-        defaults.set(id.uuidString,forKey:"nintendoMappingID")
-        return id
-    }
+    private var steamDirectProcess: Process?
+
     private func steamAlreadyRunning() -> Bool {
-        if steamCompatibleProcess?.isRunning == true { return true }
+        if steamDirectProcess?.isRunning == true { return true }
         return NSWorkspace.shared.runningApplications.contains { app in
             app.bundleIdentifier == "com.valvesoftware.steam" || app.executableURL?.lastPathComponent == "steam_osx"
         }
     }
-    private func launchCompatibleSteam(direct: Bool = false) -> String {
-        guard !steamAlreadyRunning() else { return "请先完全退出 Steam，再点兼容启动。" }
+    func launchNintendoDirectSteam() {
+        guard !nintendoDiagnosticBusy else { return }
+        guard !steamAlreadyRunning() else {
+            nintendoResult = "Steam 已在运行。请先完全退出 Steam，再启动（完整 21 键映射需要启动时加载）。"
+            settings.refreshController()
+            return
+        }
         let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steam_osx")
-        guard FileManager.default.isExecutableFile(atPath:path.path) else { return "未找到已验证的 Steam 客户端路径：\(path.path)" }
+        guard FileManager.default.isExecutableFile(atPath:path.path) else {
+            nintendoResult = "未找到 Steam 客户端：\(path.path)"
+            settings.refreshController()
+            return
+        }
         let process = Process()
         process.executableURL = path
         process.currentDirectoryURL = path.deletingLastPathComponent()
-        process.environment = NintendoSteamDirect.environment(base:ProcessInfo.processInfo.environment,direct:direct)
+        process.environment = NintendoSteamDirect.environment(base:ProcessInfo.processInfo.environment)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
-            steamCompatibleProcess = process
-            return direct ? "已发起 Steam 任天堂直连启动（仅本次进程环境）。请测试实体 057E:2069。" : "已发起 Steam Xbox 兼容启动（仅本次进程环境）。请在 Steam 测试输入。"
-        } catch { return "Steam 启动失败：\(error.localizedDescription)" }
-    }
-    func launchNintendoDirectSteam() {
-        guard !nintendoOJDBusy else { return }
-        guard !steamAlreadyRunning() else {
-            nintendoOJDResult = "请先完全退出 Steam，再点任天堂直连启动。"
-            settings.refreshController()
-            return
-        }
-        guard nintendoInputPreference == "passive" else {
-            nintendoOJDResult = "请先停止 OJD 后台服务，再选择 Steam 直连 · 被动观察。"
-            settings.refreshController()
-            return
-        }
-        // Do not silently stop an external service or overwrite any Steam settings.
-        nintendoOJDResult = launchCompatibleSteam(direct:true) +
-            "\n请确认 OJD 已停止；若未识别，重插 USB 后重试。不会修改 Steam 保存的映射。"
+            steamDirectProcess = process
+            nintendoResult = "已发起 Steam 任天堂直连启动，完整 21 键映射已传给本次进程。请检查 Steam 输入测试；不需要再导入映射。"
+        } catch { nintendoResult = "Steam 启动失败：\(error.localizedDescription)" }
         settings.refreshController()
     }
-    func copyNintendoSteamMapping() {
-        guard !nintendoOJDBusy else { return }
-        let board = NSPasteboard.general
-        board.clearContents()
-        nintendoOJDResult = board.setString(NintendoSteamDirect.mapping,forType:.string)
-            ? "已复制 057E:2069 映射。Steam → 测试设备输入 → 设置设备输入 → 从剪贴板粘贴。仅在需要恢复映射时导入。"
-            : "复制失败。"
+    func reconnectNintendoInput() {
+        guard statusReports, !nintendoDiagnosticBusy else { return }
+        nintendoController.stop()
+        startNintendoController()
+        nintendoResult = "已请求重新连接共享 HID 观察器。Steam 运行时不会发送 USB 激活指令。"
         settings.refreshController()
     }
-    var nintendoOJDAutoStart: Bool {
-        get { defaults.bool(forKey:"nintendoOJDAutoStart") }
-        set {
-            defaults.set(newValue,forKey:"nintendoOJDAutoStart")
-            if newValue && nintendoInputPreference == "ojd" && statusReports {
-                runNintendoOJDAction(.start)
-            }
-        }
-    }
-    func runNintendoOJDAction(_ action: NintendoOJDAction) {
-        guard statusReports, !nintendoOJDBusy else { return }
-        if action == .steamNative && steamAlreadyRunning() {
-            nintendoOJDResult = "请先完全退出 Steam，再点兼容启动。"
-            settings.refreshController()
-            return
-        }
-        if action == .stop { defaults.set(false,forKey:"nintendoOJDAutoStart") }
-        let mappingID = nintendoMappingID, letters = nintendoLetterLayout, extras = nintendoExtraMapping
-        nintendoOJDBusy = true
-        nintendoOJDResult = "正在执行 OJD " + action.rawValue + "…"
+    func runNintendoSwitch2TransportCheck() {
+        guard !nintendoDiagnosticBusy else { return }
+        nintendoDiagnosticBusy = true
+        nintendoResult = "正在检查 USB / HID 注册表…"
         settings.refreshController()
+        let connected = nintendoConnected
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let result = NintendoOJDService.execute(action,mappingID:mappingID,letters:letters,extras:extras)
+            let result = NintendoSwitch2Transport.inspect() +
+                "\n检查开始时 KeyCat 有效输入：\(connected ? "有" : "无")"
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.nintendoOJDBusy = false
-                self.nintendoOJDResult = result.text
-                if action == .steamNative && result.success {
-                    self.nintendoOJDResult += "\n\n" + self.launchCompatibleSteam()
-                }
+                self.nintendoDiagnosticBusy = false
+                self.nintendoResult = result
                 self.settings.refreshController()
             }
-        }
-    }
-    var nintendoInputPreference: String {
-        get {
-            let value = defaults.string(forKey:"nintendoInputPreference") ?? "native"
-            return ["native","ojd","passive"].contains(value) ? value : "native"
-        }
-        set {
-            let value = ["native","ojd","passive"].contains(newValue) ? newValue : "native"
-            guard value != nintendoInputPreference else { return }
-            defaults.set(value,forKey:"nintendoInputPreference")
-            nintendoController.stop()
-            if statusReports { startNintendoController() }
         }
     }
     var nintendoGamePreference: String {
@@ -441,14 +353,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         nintendoController.onButtonDown = { [weak self] name in
             guard let self, self.statusReports, !self.privacy else { return }
-            self.inputStatistics.record("controller_button", name, self.nintendoInputPreference == "ojd" ? "nintendo_ojd" : "nintendo_usb")
+            self.inputStatistics.record("controller_button", name, "nintendo_usb")
         }
         nintendoController.onDiagnostic = { message in
             NSLog("KeyCat Nintendo: %@", message)
         }
-        let useOJD = nintendoInputPreference == "ojd"
-        nintendoController.start(ojd:useOJD,passive:nintendoInputPreference == "passive")
-        if useOJD && nintendoOJDAutoStart { runNintendoOJDAction(.start) }
+        // Only initialize USB while Steam is not running. Shared HID observation remains active.
+        nintendoController.canActivateUSB = { [weak self] in self?.steamAlreadyRunning() == false }
+        nintendoController.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

@@ -50,8 +50,7 @@ enum NintendoSwitch2Transport {
         lines.append("IOUSBHostDevice 查询：\(usbOK ? "\(usb) 个目标设备" : "失败")")
         let hidOK = entries("IOHIDDevice") { dev in
             guard let vid = number(dev,"VendorID"), let pid = number(dev,"ProductID"),
-                (vid == 0x057e && pid == 0x2069) || (vid == 0x045e && [0x0b0c,0x0b13].contains(pid)) ||
-                (vid == 0x1209 && pid == 0x4a4f) else { return }
+                vid == 0x057e && pid == 0x2069 else { return }
             hid += 1
             let transport = string(dev,"Transport") ?? "未知"
             let size = number(dev,"MaxInputReportSize").map { String($0) } ?? "未知"

@@ -44,6 +44,7 @@ static void matched(void *opaque, IOReturn result, void *sender, IOHIDDeviceRef 
     IOReturn deviceResult=registryResult==KERN_SUCCESS?IOHIDDeviceOpen(device,0):registryResult;
     if (deviceResult!=kIOReturnSuccess) {
         fprintf(stderr,"HID device open failed: 0x%08x\n",(unsigned int)deviceResult);
+        printf("{\"kind\":\"openFailed\",\"device\":\"%" PRIu64 "\"}\n",d->registry);
         CFRelease(d->device);free(d->buffer);free(d);return;
     }
     d->next=devices;devices=d;

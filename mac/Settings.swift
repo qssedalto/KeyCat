@@ -48,13 +48,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     func refreshController() {
         guard let app, let view else { return }
         let state: [String:Any] = [
-            "source":app.nintendoInputPreference,
-            "autoStart":app.nintendoOJDAutoStart,
-            "installed":NintendoOJDService.installed,
-            "busy":app.nintendoOJDBusy,
-            "result":app.nintendoOJDResult,
-            "letters":app.nintendoLetterLayout,
-            "extras":app.nintendoExtraMapping
+            "busy":app.nintendoDiagnosticBusy,
+            "result":app.nintendoResult
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject:state),
               let json = String(data:bytes,encoding:.utf8) else { return }
@@ -73,33 +68,14 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let app, let body = message.body as? [String: Any] else { return }
         if let controller = body["controller"] as? [String:Any] {
-            // Only local main-frame settings can change driver state; no arbitrary CLI arguments.
+            // Only local main-frame settings may launch Steam or reconnect the native observer.
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true else { return }
-            if let source = controller["source"] as? String, ["native","ojd","passive"].contains(source) {
-                app.nintendoInputPreference = source
-            } else if let autoStart = controller["autoStart"] as? Bool {
-                app.nintendoOJDAutoStart = autoStart
-            } else if let letters = controller["letters"] as? Bool, !app.nintendoOJDBusy {
-                app.nintendoLetterLayout = letters
-            } else if let key = controller["extra"] as? String, NintendoOJDMapping.sources[key] != nil,
-                      let target = controller["target"] as? String, NintendoOJDMapping.valid(target), !app.nintendoOJDBusy {
-                var values = app.nintendoExtraMapping
-                values[key] = target
-                app.nintendoExtraMapping = values
-            } else if let name = controller["action"] as? String, let action = NintendoOJDAction(rawValue:name) {
-                app.runNintendoOJDAction(action)
-            } else if controller["steamDirect"] as? Bool == true {
+            if controller["steamDirect"] as? Bool == true {
                 app.launchNintendoDirectSteam()
-            } else if controller["copySteamMapping"] as? Bool == true {
-                app.copyNintendoSteamMapping()
+            } else if controller["reconnect"] as? Bool == true {
+                app.reconnectNintendoInput()
             } else if controller["switch2TransportCheck"] as? Bool == true {
                 app.runNintendoSwitch2TransportCheck()
-            } else if controller["switch2SelfTest"] as? Bool == true {
-                app.runNintendoSwitch2SelfTest()
-            } else if controller["download"] as? Bool == true {
-                if let url = URL(string:"https://github.com/OpenJoystickDriver/OpenJoystickDriver/releases") {
-                    NSWorkspace.shared.open(url)
-                }
             }
             refreshController()
         } else if let change = body["tune"] as? [String: Any] {

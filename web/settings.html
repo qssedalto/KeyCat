@@ -38,7 +38,7 @@
   select { max-width: 62%; color: var(--text); background: var(--card); font: inherit; padding: 5px; }
   .controllerButtons { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
   .controllerButtons button { flex:1 0 40%; }
-  #ojdResult { font: 11px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; -webkit-user-select:text; color:var(--text); }
+  #controllerResult { font: 11px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; -webkit-user-select:text; color:var(--text); }
   button:disabled, select:disabled { opacity:.5; cursor:default; }
 </style>
 </head>
@@ -46,54 +46,19 @@
 <h2>游戏手柄与 Steam</h2>
 <div class="card" id="controllerSettings">
   <div class="row">
-    <div class="head"><label for="controllerSource">输入来源</label>
-      <select id="controllerSource"><option value="native">KeyCat 原生 USB</option><option value="ojd">OJD 订阅</option><option value="passive">Steam 直连 · 被动观察</option></select>
-    </div>
-    <div class="hint">OJD 只订阅状态；被动观察不发送 USB 激活指令，由 Steam 尝试直接驱动物理手柄。两者都不创建额外虚拟设备。</div>
-  </div>
-  <div class="row">
-    <div class="head"><label for="ojdAutoStart">随 KeyCat 后台启动 OJD</label><input type="checkbox" id="ojdAutoStart"></div>
-    <div class="hint" id="ojdInstalled">正在检查命令行工具…</div>
-    <div class="controllerButtons">
-      <button data-ojd="start">启动后台服务</button><button data-ojd="stop">停止后台服务</button>
-      <button id="ojdDownload">官方安装包</button><button data-ojd="status">检查驱动状态</button>
-    </div>
-  </div>
-  <div class="row">
-    <div>物理手柄驱动归属</div>
-    <div class="hint">改动 OJD 对 057E:2069 型号的持久设置；交给 OJD 后请使用 OJD 订阅模式。</div>
-    <div class="controllerButtons"><button data-ojd="claim">交给 OJD 驱动</button><button data-ojd="release">还给 macOS</button></div>
-  </div>
-  <div class="row">
-    <div>Steam 任天堂直连（USB）</div>
-    <div class="hint">057E:2069：先完全退出 Steam，停止 OJD 后台服务，选择被动观察。使用本按钮设置 HIDAPI/Switch2/MFI 启动参数。Steam 可能仍显示一代图形；不自动修改已有按键配置。</div>
-    <div class="controllerButtons"><button id="steamDirect">Steam 任天堂直连启动</button><button id="copySteamMapping">复制 Switch 2 实测映射</button></div>
-    <div class="hint">仅在需要修复映射时，在 Steam 测试设备输入中从剪贴板导入。独立 SDL 已检测全部 21 键；Steam 扩展键是否独立可用仍取决于客户端。</div>
-  </div>
-  <div class="row">
-    <div>虚拟手柄兼容配置（OJD 备用）</div>
-    <div class="hint">本机已识别 Apple 原生兼容模式。先完全退出 Steam，再使用兼容启动。不会强制关闭游戏。</div>
-    <div class="controllerButtons"><button data-ojd="steamNative">Steam Xbox 兼容启动</button><button data-ojd="steam">Steam / SDL（备用）</button><button data-ojd="apple">Apple 原生游戏</button><button data-ojd="generic">通用 HID（测试）</button></div>
-  </div>
-  <div class="row">
-    <div class="head"><label for="letterLayout">ABXY 游戏布局</label><select id="letterLayout"><option value="true">Nintendo 字母一致</option><option value="false">Xbox 物理位置</option></select></div>
-    <div class="hint">仅影响游戏输出。修改后点应用；小猫始终显示实体按键。</div>
-    <div id="extraBindings"></div>
-    <div class="hint">C / GL / GR 无独立 Xbox 输出槽位，可选已有手柄键、键盘或鼠标。Home 原样可能被系统拦截。键鼠输出需要 OJD 辅助功能权限。</div>
-    <div class="controllerButtons"><button data-ojd="applyMapping">应用 KeyCat 映射</button><button data-ojd="deactivateMapping">停用 KeyCat 映射</button></div>
-    <div class="hint">应用将替换该型号当前全局活动配置（不删除原配置）；停用不会自动恢复之前的自定义配置。映射在 OJD 关闭前持续有效，并由 OJD 保存。</div>
+    <div>Switch 2 Pro Controller · 原生 USB</div>
+    <div class="hint">直接读取实体 057E:2069，不创建虚拟手柄。首次迁移请确保旧 OJD 服务已停止。先完全退出 Steam，再点击启动；完整 21 键映射随本次 Steam 进程加载，不需手动复制。</div>
+    <div class="controllerButtons"><button id="steamDirect">Steam 任天堂直连启动</button><button id="reconnectController">重新连接手柄</button></div>
+    <div class="hint">Steam 可能继续显示第一代轮廓；GL、GR、C 在测试页下方显示。避免再次使用 Steam 的按键设置编辑器，以免过滤扩展映射。</div>
   </div>
   <div class="row">
     <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
     <div id="physicalButtons" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
   </div>
   <div class="row">
-    <div>Switch 2 原生协议（实验）</div>
-    <div class="hint">离线验证完整 21 键和四轴的 USB 0x09 编码。不创建虚拟手柄、不修改签名驱动；Steam 原生模拟需要 USB Bulk 接口支持。</div>
-    <div class="controllerButtons"><button id="switch2SelfTest">运行 Switch 2 协议自检</button><button id="switch2TransportCheck">检查 USB / HID 传输层</button></div>
-    <div class="hint">直连：退出 Steam → 停止 OJD 后台服务 → 选择被动观察 → 必要时重插 USB → 点击 Steam 任天堂直连启动。若失败可恢复 OJD 订阅与 Xbox 兼容启动。被动观察仍可能因 Steam 独占 HID 而失败。</div>
+    <div class="controllerButtons"><button id="switch2TransportCheck">检查 USB / HID 连接</button></div>
+    <div class="hint">诊断结果（可复制）</div><pre id="controllerResult">USB 连接手柄后，使用任天堂直连启动 Steam。</pre>
   </div>
-  <div class="row"><div class="hint">诊断结果（可复制）</div><pre id="ojdResult">点击检查驱动状态。</pre></div>
 </div>
 <h2>性格</h2>
 <div class="card">
@@ -118,26 +83,6 @@
 <script>
 'use strict';
 const send = msg => window.webkit?.messageHandlers?.settings?.postMessage(msg);
-const controllerSource = document.getElementById('controllerSource');
-const ojdAutoStart = document.getElementById('ojdAutoStart');
-const ojdButtons = [...document.querySelectorAll('[data-ojd]')];
-const letterLayout = document.getElementById('letterLayout');
-const extras = {};
-const targets = [
-  ['native','原样 / 不额外映射'],
-  ...[['South','A'],['East','B'],['West','X'],['North','Y'],['LeftShoulder','LB'],['RightShoulder','RB'],['LeftStickClick','L3'],['RightStickClick','R3'],['Back','View'],['Start','Menu'],['Guide','Home'],['Capture','Share']].map(([v,l])=>['pad:'+v,'手柄 '+l]),
-  ...['Escape','Space','Enter','Tab','Backspace','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',...Array.from({length:26},(_,i)=>'Key'+String.fromCharCode(65+i)),...Array.from({length:12},(_,i)=>'F'+(i+1))].map(v=>['key:'+v,'键盘 '+v.replace(/^Key/,'')]),
-  ...['Left','Right','Middle','Back','Forward'].map(v=>['mouse:'+v,'鼠标 '+v])
-];
-for (const name of ['C','GL','GR','Home']) {
-  const row = document.createElement('div'); row.className='head'; row.style.marginTop='8px';
-  const label = document.createElement('label'); label.textContent=name; label.htmlFor='extra'+name;
-  const select = document.createElement('select'); select.id='extra'+name;
-  for(const [value,title] of targets) { const opt=document.createElement('option'); opt.value=value; opt.textContent=title; select.append(opt); }
-  select.addEventListener('change',()=>send({controller:{extra:name,target:select.value}}));
-  extras[name]=select; row.append(label,select); document.getElementById('extraBindings').append(row);
-}
-letterLayout.addEventListener('change',()=>send({controller:{letters:letterLayout.value==='true'}}));
 const physical = {};
 for (const name of ['B','A','Y','X','R','ZR','+','R3','Down','Right','Left','Up','L','ZL','-','L3','Home','Capture','GR','GL','C']) {
   const cell=document.createElement('span'); cell.textContent=name;
@@ -150,29 +95,12 @@ window.showPhysicalButtons = state => {
   for(const [name,cell] of Object.entries(physical)) { cell.style.background=pressed.has(name)?'var(--accent)':''; cell.style.color=pressed.has(name)?'var(--card)':''; }
 };
 window.initControllerSettings = state => {
-  controllerSource.value = state.source;
-  controllerSource.disabled = state.busy;
-  ojdAutoStart.checked = state.autoStart;
-  ojdAutoStart.disabled = state.busy || !state.installed || state.source !== 'ojd';
-  document.getElementById('ojdInstalled').textContent = state.installed ? 'OJD CLI 已安装。' : '未安装 OJD CLI，请先安装官方签名程序与 CLI。';
-  document.getElementById('ojdResult').textContent = state.result;
-  for (const b of ojdButtons) b.disabled = state.busy || !state.installed;
-  letterLayout.value=String(state.letters);
-  letterLayout.disabled=state.busy;
-  document.getElementById("steamDirect").disabled=state.busy;
-  document.getElementById("copySteamMapping").disabled=state.busy;
-  document.getElementById('switch2SelfTest').disabled=state.busy;
-  document.getElementById('switch2TransportCheck').disabled=state.busy;
-  for(const [name,select] of Object.entries(extras)) { select.value=state.extras[name]||'native'; select.disabled=state.busy; }
+  document.getElementById('controllerResult').textContent=state.result;
+  for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy;
 };
-controllerSource.addEventListener('change', () => send({controller:{source:controllerSource.value}}));
-ojdAutoStart.addEventListener('change', () => send({controller:{autoStart:ojdAutoStart.checked}}));
-for (const button of ojdButtons) button.addEventListener('click', () => send({controller:{action:button.dataset.ojd}}));
-document.getElementById('ojdDownload').addEventListener('click', () => send({controller:{download:true}}));
-document.getElementById('switch2SelfTest').addEventListener('click',()=>send({controller:{switch2SelfTest:true}}));
-document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
 document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));
-document.getElementById('copySteamMapping').addEventListener('click',()=>send({controller:{copySteamMapping:true}}));
+document.getElementById('reconnectController').addEventListener('click',()=>send({controller:{reconnect:true}}));
+document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;
