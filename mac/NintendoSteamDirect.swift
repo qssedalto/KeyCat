@@ -14,12 +14,8 @@ enum NintendoSteamDirect {
         // Preserve unrelated inherited mappings; replace only our tested device GUID.
         let guid = "030025597e0500006920000001010000,"
         let other = (base["SDL_GAMECONTROLLERCONFIG"] ?? "").split(separator:"\n")
-            .map(String.init).filter { !$0.lowercased().hasPrefix(guid) }
+            .map { String($0) }.filter { !$0.lowercased().hasPrefix(guid) }
         env["SDL_GAMECONTROLLERCONFIG"] = (other + [mapping]).joined(separator:"\n")
-        return env
-    }
-}
-        else { env.removeValue(forKey:"SDL_JOYSTICK_HIDAPI_SWITCH2") }
         return env
     }
 }

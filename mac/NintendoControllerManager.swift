@@ -134,8 +134,9 @@ final class NintendoControllerManager {
             resetDevice(); attempted = true
             onDiagnostic?("Input timed out; waiting for reports or reconnection")
         }
-        if lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil && canActivateUSB?() == true {
-            attempted = true; activate()
+        if lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil {
+            attachedAt = now // Check Steam ownership at most once per second while waiting.
+            if canActivateUSB?() == true { attempted = true; activate() }
         }
         if axesDirty, let s = state {
             axesDirty = false; emit(["kind":"sticks", "raw":s.axes, "axes":calibration.normalized(s.axes)])
