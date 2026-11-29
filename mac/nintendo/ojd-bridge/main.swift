@@ -68,7 +68,7 @@ guard let cli=["/usr/local/bin/ojd","/opt/homebrew/bin/ojd",
     if !probing { status("未找到已安装的 OJD CLI。") }; exit(10)
 }
 signal(SIGPIPE,SIG_IGN) // confined to this disposable helper, never KeyCat itself
-func command(_ args:[String], executable:String=cli) throws -> (Int32,String) {
+func command(_ args:[String], executable:String) throws -> (Int32,String) {
     let p=Process(), out=Pipe()
     p.executableURL=URL(fileURLWithPath:executable);p.arguments=args
     p.standardOutput=out;p.standardError=FileHandle.standardError
@@ -80,11 +80,13 @@ func command(_ args:[String], executable:String=cli) throws -> (Int32,String) {
 }
 if probing {
     do {
-        let (code,output)=try command(["status","--plain","--timeout","2"])
+        let (code,output)=try command(["status","--plain","--timeout","2"], executable:cli)
         exit(serviceState(output,code))
     } catch { exit(11) }
 }
 final class Observer {
+    private let cliPath: String
+    init(cliPath: String) { self.cliPath = cliPath }
     var watch:Process?, buffer=Data()
     var session:String?, previous:Set<String>?
     var connected=false, stopping=false
@@ -92,13 +94,13 @@ final class Observer {
     let parent=getppid()
     let began=ProcessInfo.processInfo.systemUptime
     func start() throws {
-        let (code,output)=try command(["controller","show","057E:2069","--plain","--timeout","5"])
+        let (code,output)=try command(["controller","show","057E:2069","--plain","--timeout","5"], executable:cliPath)
         guard code==0,let id=parseRows(output)["id"]?.first,!id.isEmpty else {
             finish("OJD 正在运行，等待 Switch 2 Pro Controller。",code:1); return
         }
         session=id
         let p=Process(),out=Pipe()
-        p.executableURL=URL(fileURLWithPath:cli)
+        p.executableURL=URL(fileURLWithPath:cliPath)
         p.arguments=["controller","watch","--all","--json","--timeout","5"]
         p.standardInput=FileHandle.nullDevice
         p.standardOutput=out;p.standardError=FileHandle.standardError
@@ -164,6 +166,6 @@ final class Observer {
         status(message);exit(code)
     }
 }
-let observer=Observer()
+let observer=Observer(cliPath:cli)
 do {try observer.start();dispatchMain()}
 catch {observer.finish(error.localizedDescription,code:5)}
