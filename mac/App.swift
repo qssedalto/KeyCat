@@ -70,6 +70,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var nintendoAxes = [0, 0, 0, 0]
     private var nintendoGaming = false
     private var nintendoLastGamePoll: TimeInterval = -100
+    private(set) var nintendoOJDBusy = false
+    private(set) var nintendoOJDResult = "点击检查驱动状态。"
+    var nintendoOJDAutoStart: Bool {
+        get { defaults.bool(forKey:"nintendoOJDAutoStart") }
+        set {
+            defaults.set(newValue,forKey:"nintendoOJDAutoStart")
+            if newValue && nintendoInputPreference == "ojd" && statusReports {
+                runNintendoOJDAction(.start)
+            }
+        }
+    }
+    func runNintendoOJDAction(_ action: NintendoOJDAction) {
+        guard statusReports, !nintendoOJDBusy else { return }
+        if action == .stop { defaults.set(false,forKey:"nintendoOJDAutoStart") }
+        nintendoOJDBusy = true
+        nintendoOJDResult = "正在执行 OJD " + action.rawValue + "…"
+        settings.refreshController()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = NintendoOJDService.execute(action)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.nintendoOJDBusy = false
+                self.nintendoOJDResult = result
+                self.settings.refreshController()
+            }
+        }
+    }
     var nintendoInputPreference: String {
         get { defaults.string(forKey:"nintendoInputPreference") == "ojd" ? "ojd" : "native" }
         set {
@@ -299,7 +326,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nintendoController.onDiagnostic = { message in
             NSLog("KeyCat Nintendo: %@", message)
         }
-        nintendoController.start(ojd:nintendoInputPreference == "ojd")
+        let useOJD = nintendoInputPreference == "ojd"
+        nintendoController.start(ojd:useOJD)
+        if useOJD && nintendoOJDAutoStart { runNintendoOJDAction(.start) }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

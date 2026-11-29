@@ -35,9 +35,42 @@
   .presets button { flex: 1; padding: 6px 4px; }
   .presets button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   #presetHint { min-height: 16px; padding-bottom: 8px; }
+  select { max-width: 62%; color: var(--text); background: var(--card); font: inherit; padding: 5px; }
+  .controllerButtons { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .controllerButtons button { flex:1 0 40%; }
+  #ojdResult { font: 11px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; -webkit-user-select:text; color:var(--text); }
+  button:disabled, select:disabled { opacity:.5; cursor:default; }
 </style>
 </head>
 <body>
+<h2>游戏手柄与 Steam</h2>
+<div class="card" id="controllerSettings">
+  <div class="row">
+    <div class="head"><label for="controllerSource">输入来源</label>
+      <select id="controllerSource"><option value="native">KeyCat 原生 USB</option><option value="ojd">OJD 订阅</option></select>
+    </div>
+    <div class="hint">OJD 模式只订阅状态，不争抢 HID；游戏输出由已授权的 OJD 服务负责。</div>
+  </div>
+  <div class="row">
+    <div class="head"><label for="ojdAutoStart">随 KeyCat 后台启动 OJD</label><input type="checkbox" id="ojdAutoStart"></div>
+    <div class="hint" id="ojdInstalled">正在检查命令行工具…</div>
+    <div class="controllerButtons">
+      <button data-ojd="start">启动后台服务</button><button data-ojd="stop">停止后台服务</button>
+      <button id="ojdDownload">官方安装包</button><button data-ojd="status">检查驱动状态</button>
+    </div>
+  </div>
+  <div class="row">
+    <div>物理手柄驱动归属</div>
+    <div class="hint">改动 OJD 对 057E:2069 型号的持久设置；交给 OJD 后请使用 OJD 订阅模式。</div>
+    <div class="controllerButtons"><button data-ojd="claim">交给 OJD 驱动</button><button data-ojd="release">还给 macOS</button></div>
+  </div>
+  <div class="row">
+    <div>虚拟手柄兼容配置</div>
+    <div class="hint">Steam 优先 SDL；原生 Apple 游戏用 GameController。切换后可退出并重开 Steam 再测试。</div>
+    <div class="controllerButtons"><button data-ojd="steam">Steam / SDL</button><button data-ojd="apple">Apple 原生游戏</button><button data-ojd="generic">通用 HID（测试）</button></div>
+  </div>
+  <div class="row"><div class="hint">诊断结果（可复制）</div><pre id="ojdResult">点击检查驱动状态。</pre></div>
+</div>
 <h2>性格</h2>
 <div class="card">
   <div class="presets" id="presets"></div>
@@ -61,6 +94,22 @@
 <script>
 'use strict';
 const send = msg => window.webkit?.messageHandlers?.settings?.postMessage(msg);
+const controllerSource = document.getElementById('controllerSource');
+const ojdAutoStart = document.getElementById('ojdAutoStart');
+const ojdButtons = [...document.querySelectorAll('[data-ojd]')];
+window.initControllerSettings = state => {
+  controllerSource.value = state.source;
+  controllerSource.disabled = state.busy;
+  ojdAutoStart.checked = state.autoStart;
+  ojdAutoStart.disabled = state.busy || !state.installed || state.source !== 'ojd';
+  document.getElementById('ojdInstalled').textContent = state.installed ? 'OJD CLI 已安装。' : '未安装 OJD CLI，请先安装官方签名程序与 CLI。';
+  document.getElementById('ojdResult').textContent = state.result;
+  for (const b of ojdButtons) b.disabled = state.busy || !state.installed;
+};
+controllerSource.addEventListener('change', () => send({controller:{source:controllerSource.value}}));
+ojdAutoStart.addEventListener('change', () => send({controller:{autoStart:ojdAutoStart.checked}}));
+for (const button of ojdButtons) button.addEventListener('click', () => send({controller:{action:button.dataset.ojd}}));
+document.getElementById('ojdDownload').addEventListener('click', () => send({controller:{download:true}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

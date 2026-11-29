@@ -15,6 +15,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         if window == nil { build() }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        refreshController()
     }
 
     private func build() {
@@ -41,11 +42,41 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         guard let app, let data = try? JSONSerialization.data(withJSONObject: app.tune),
               let json = String(data: data, encoding: .utf8) else { return }
         webView.evaluateJavaScript("initTune(\(json))", completionHandler: nil)
+        refreshController()
+    }
+
+    func refreshController() {
+        guard let app, let view else { return }
+        let state: [String:Any] = [
+            "source":app.nintendoInputPreference,
+            "autoStart":app.nintendoOJDAutoStart,
+            "installed":NintendoOJDService.installed,
+            "busy":app.nintendoOJDBusy,
+            "result":app.nintendoOJDResult
+        ]
+        guard let bytes = try? JSONSerialization.data(withJSONObject:state),
+              let json = String(data:bytes,encoding:.utf8) else { return }
+        view.evaluateJavaScript("window.initControllerSettings?.(\(json))", completionHandler:nil)
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let app, let body = message.body as? [String: Any] else { return }
-        if let change = body["tune"] as? [String: Any] {
+        if let controller = body["controller"] as? [String:Any] {
+            // Only local main-frame settings can change driver state; no arbitrary CLI arguments.
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true else { return }
+            if let source = controller["source"] as? String, ["native","ojd"].contains(source) {
+                app.nintendoInputPreference = source
+            } else if let autoStart = controller["autoStart"] as? Bool {
+                app.nintendoOJDAutoStart = autoStart
+            } else if let name = controller["action"] as? String, let action = NintendoOJDAction(rawValue:name) {
+                app.runNintendoOJDAction(action)
+            } else if controller["download"] as? Bool == true {
+                if let url = URL(string:"https://github.com/OpenJoystickDriver/OpenJoystickDriver/releases") {
+                    NSWorkspace.shared.open(url)
+                }
+            }
+            refreshController()
+        } else if let change = body["tune"] as? [String: Any] {
             var tune = app.tune
             for (key, value) in change { tune[key] = value }
             app.tune = tune
