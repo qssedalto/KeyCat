@@ -81,6 +81,11 @@
     <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
     <div id="physicalButtons" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
   </div>
+  <div class="row">
+    <div>Switch 2 原生协议（实验）</div>
+    <div class="hint">离线验证完整 21 键和四轴的 USB 0x09 编码。不创建虚拟手柄、不修改签名驱动；Steam 原生模拟需要 USB Bulk 接口支持。</div>
+    <div class="controllerButtons"><button id="switch2SelfTest">运行 Switch 2 协议自检</button></div>
+  </div>
   <div class="row"><div class="hint">诊断结果（可复制）</div><pre id="ojdResult">点击检查驱动状态。</pre></div>
 </div>
 <h2>性格</h2>
@@ -147,12 +152,14 @@ window.initControllerSettings = state => {
   for (const b of ojdButtons) b.disabled = state.busy || !state.installed;
   letterLayout.value=String(state.letters);
   letterLayout.disabled=state.busy;
+  document.getElementById('switch2SelfTest').disabled=state.busy;
   for(const [name,select] of Object.entries(extras)) { select.value=state.extras[name]||'native'; select.disabled=state.busy; }
 };
 controllerSource.addEventListener('change', () => send({controller:{source:controllerSource.value}}));
 ojdAutoStart.addEventListener('change', () => send({controller:{autoStart:ojdAutoStart.checked}}));
 for (const button of ojdButtons) button.addEventListener('click', () => send({controller:{action:button.dataset.ojd}}));
 document.getElementById('ojdDownload').addEventListener('click', () => send({controller:{download:true}}));
+document.getElementById('switch2SelfTest').addEventListener('click',()=>send({controller:{switch2SelfTest:true}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

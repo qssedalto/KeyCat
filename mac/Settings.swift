@@ -88,6 +88,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 app.nintendoExtraMapping = values
             } else if let name = controller["action"] as? String, let action = NintendoOJDAction(rawValue:name) {
                 app.runNintendoOJDAction(action)
+            } else if controller["switch2SelfTest"] as? Bool == true {
+                app.runNintendoSwitch2SelfTest()
             } else if controller["download"] as? Bool == true {
                 if let url = URL(string:"https://github.com/OpenJoystickDriver/OpenJoystickDriver/releases") {
                     NSWorkspace.shared.open(url)

@@ -74,6 +74,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var nintendoOJDResult = "点击检查驱动状态。"
     private(set) var nintendoPhysicalButtons = Set<String>()
     private var steamCompatibleProcess: Process?
+    func runNintendoSwitch2SelfTest() {
+        guard !nintendoOJDBusy else { return }
+        nintendoOJDBusy = true
+        nintendoOJDResult = "正在离线验证 Switch 2 USB 0x09 协议…"
+        settings.refreshController()
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let test = NintendoSwitch2Report.selfTest()
+            let result = "Switch 2 USB 0x09：\(test.passed) 通过，\(test.failures.count) 失败\n" +
+                test.failures.joined(separator:"\n") +
+                "\n离线编码验证，不发布设备。不改变当前 OJD / Steam 设置。\n原生 USB 模拟还需真实 Bulk 接口及授权，陀螺仪、电量未实现。"
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.nintendoOJDBusy = false
+                self.nintendoOJDResult = result
+                self.settings.refreshController()
+            }
+        }
+    }
     var nintendoLetterLayout: Bool {
         get { defaults.object(forKey:"nintendoLetterLayout") as? Bool ?? true }
         set { defaults.set(newValue,forKey:"nintendoLetterLayout") }

@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../../.."
+mkdir -p build/switch2-protocol
+swiftc -swift-version 5 -O mac/NintendoUSB09Decoder.swift mac/NintendoSwitch2Report.swift mac/nintendo/switch2/SelfTest.swift -o build/switch2-protocol/KeyCatSwitch2SelfTest
+build/switch2-protocol/KeyCatSwitch2SelfTest
