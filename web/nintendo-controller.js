@@ -87,6 +87,6 @@
     state,
     drainEdges: () => state.edges.splice(0),
     // Renderer should hide keyboard/mouse/trackpad meshes only, not native listeners.
-    get showController() { return state.connected && state.gameMode; }
+    get showController() { return state.gameMode; }
   };
 })();

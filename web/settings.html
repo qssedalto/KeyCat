@@ -47,7 +47,7 @@
 <div class="card" id="controllerSettings">
   <div class="row">
     <div class="head"><label for="controllerSource">输入来源</label>
-      <select id="controllerSource"><option value="native">KeyCat 原生 USB</option><option value="ojd">OJD 订阅</option><option value="passive">Steam 直连 · 被动观察（实验）</option></select>
+      <select id="controllerSource"><option value="native">KeyCat 原生 USB</option><option value="ojd">OJD 订阅</option><option value="passive">Steam 直连 · 被动观察</option></select>
     </div>
     <div class="hint">OJD 只订阅状态；被动观察不发送 USB 激活指令，由 Steam 尝试直接驱动物理手柄。两者都不创建额外虚拟设备。</div>
   </div>
@@ -65,9 +65,15 @@
     <div class="controllerButtons"><button data-ojd="claim">交给 OJD 驱动</button><button data-ojd="release">还给 macOS</button></div>
   </div>
   <div class="row">
-    <div>虚拟手柄兼容配置</div>
+    <div>Steam 任天堂直连（USB）</div>
+    <div class="hint">057E:2069：先完全退出 Steam，停止 OJD 后台服务，选择被动观察。使用本按钮设置 HIDAPI/Switch2/MFI 启动参数。Steam 可能仍显示一代图形；不自动修改已有按键配置。</div>
+    <div class="controllerButtons"><button id="steamDirect">Steam 任天堂直连启动</button><button id="copySteamMapping">复制 Switch 2 实测映射</button></div>
+    <div class="hint">仅在需要修复映射时，在 Steam 测试设备输入中从剪贴板导入。独立 SDL 已检测全部 21 键；Steam 扩展键是否独立可用仍取决于客户端。</div>
+  </div>
+  <div class="row">
+    <div>虚拟手柄兼容配置（OJD 备用）</div>
     <div class="hint">本机已识别 Apple 原生兼容模式。先完全退出 Steam，再使用兼容启动。不会强制关闭游戏。</div>
-    <div class="controllerButtons"><button data-ojd="steamNative">Steam 原生兼容启动</button><button data-ojd="steam">Steam / SDL（备用）</button><button data-ojd="apple">Apple 原生游戏</button><button data-ojd="generic">通用 HID（测试）</button></div>
+    <div class="controllerButtons"><button data-ojd="steamNative">Steam Xbox 兼容启动</button><button data-ojd="steam">Steam / SDL（备用）</button><button data-ojd="apple">Apple 原生游戏</button><button data-ojd="generic">通用 HID（测试）</button></div>
   </div>
   <div class="row">
     <div class="head"><label for="letterLayout">ABXY 游戏布局</label><select id="letterLayout"><option value="true">Nintendo 字母一致</option><option value="false">Xbox 物理位置</option></select></div>
@@ -85,7 +91,7 @@
     <div>Switch 2 原生协议（实验）</div>
     <div class="hint">离线验证完整 21 键和四轴的 USB 0x09 编码。不创建虚拟手柄、不修改签名驱动；Steam 原生模拟需要 USB Bulk 接口支持。</div>
     <div class="controllerButtons"><button id="switch2SelfTest">运行 Switch 2 协议自检</button><button id="switch2TransportCheck">检查 USB / HID 传输层</button></div>
-    <div class="hint">直连实验：退出 Steam → 停止 OJD 后台服务 → 选择被动观察 → 重插 USB → 正常启动 Steam（不使用兼容启动）。若 Steam 或小猫无输入，退出 Steam 并恢复 OJD 订阅与原生兼容启动。被动观察仍可能因 Steam 独占 HID 而失败。</div>
+    <div class="hint">直连：退出 Steam → 停止 OJD 后台服务 → 选择被动观察 → 必要时重插 USB → 点击 Steam 任天堂直连启动。若失败可恢复 OJD 订阅与 Xbox 兼容启动。被动观察仍可能因 Steam 独占 HID 而失败。</div>
   </div>
   <div class="row"><div class="hint">诊断结果（可复制）</div><pre id="ojdResult">点击检查驱动状态。</pre></div>
 </div>
@@ -153,6 +159,8 @@ window.initControllerSettings = state => {
   for (const b of ojdButtons) b.disabled = state.busy || !state.installed;
   letterLayout.value=String(state.letters);
   letterLayout.disabled=state.busy;
+  document.getElementById("steamDirect").disabled=state.busy;
+  document.getElementById("copySteamMapping").disabled=state.busy;
   document.getElementById('switch2SelfTest').disabled=state.busy;
   document.getElementById('switch2TransportCheck').disabled=state.busy;
   for(const [name,select] of Object.entries(extras)) { select.value=state.extras[name]||'native'; select.disabled=state.busy; }
@@ -163,6 +171,8 @@ for (const button of ojdButtons) button.addEventListener('click', () => send({co
 document.getElementById('ojdDownload').addEventListener('click', () => send({controller:{download:true}}));
 document.getElementById('switch2SelfTest').addEventListener('click',()=>send({controller:{switch2SelfTest:true}}));
 document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
+document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));
+document.getElementById('copySteamMapping').addEventListener('click',()=>send({controller:{copySteamMapping:true}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

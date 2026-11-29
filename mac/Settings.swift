@@ -88,6 +88,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 app.nintendoExtraMapping = values
             } else if let name = controller["action"] as? String, let action = NintendoOJDAction(rawValue:name) {
                 app.runNintendoOJDAction(action)
+            } else if controller["steamDirect"] as? Bool == true {
+                app.launchNintendoDirectSteam()
+            } else if controller["copySteamMapping"] as? Bool == true {
+                app.copyNintendoSteamMapping()
             } else if controller["switch2TransportCheck"] as? Bool == true {
                 app.runNintendoSwitch2TransportCheck()
             } else if controller["switch2SelfTest"] as? Bool == true {

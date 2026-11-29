@@ -83,6 +83,7 @@ extension AppDelegate {
             submenu("输入来源", [("KeyCat 原生 USB", "native"), ("OpenJoystickDriver 订阅", "ojd"), ("Steam 直连 · 被动观察（实验）", "passive")],
                     selected: nintendoInputPreference) { $0.nintendoInputPreference = $1 },
             item("手柄驱动与 Steam 设置…") { $0.settings.show() },
+            item("Steam 任天堂直连启动…") { $0.launchNintendoDirectSteam(); $0.settings.show() },
             submenu("动画模式", [("自动检测 Steam 游戏", "auto"), ("手动手柄模式", "on"), ("仅统计，不切换", "off")],
                     selected: nintendoGamePreference) { $0.nintendoGamePreference = $1 },
             submenu("手柄操作姿势", [("悬浮 · 伸爪按键", "float"), ("双爪握持", "grip")],

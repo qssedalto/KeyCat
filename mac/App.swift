@@ -130,25 +130,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             app.bundleIdentifier == "com.valvesoftware.steam" || app.executableURL?.lastPathComponent == "steam_osx"
         }
     }
-    private func launchCompatibleSteam() -> String {
+    private func launchCompatibleSteam(direct: Bool = false) -> String {
         guard !steamAlreadyRunning() else { return "请先完全退出 Steam，再点兼容启动。" }
         let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steam_osx")
         guard FileManager.default.isExecutableFile(atPath:path.path) else { return "未找到已验证的 Steam 客户端路径：\(path.path)" }
         let process = Process()
         process.executableURL = path
         process.currentDirectoryURL = path.deletingLastPathComponent()
-        var env = ProcessInfo.processInfo.environment
-        env["SDL_JOYSTICK_HIDAPI"] = "0"
-        env["SDL_JOYSTICK_MFI"] = "1"
-        process.environment = env
+        process.environment = NintendoSteamDirect.environment(base:ProcessInfo.processInfo.environment,direct:direct)
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do {
             try process.run()
             steamCompatibleProcess = process
-            return "已发起 Steam 原生兼容启动（仅本次进程环境）。请在 Steam 测试输入。"
+            return direct ? "已发起 Steam 任天堂直连启动（仅本次进程环境）。请测试实体 057E:2069。" : "已发起 Steam Xbox 兼容启动（仅本次进程环境）。请在 Steam 测试输入。"
         } catch { return "Steam 启动失败：\(error.localizedDescription)" }
+    }
+    func launchNintendoDirectSteam() {
+        guard !nintendoOJDBusy else { return }
+        guard !steamAlreadyRunning() else {
+            nintendoOJDResult = "请先完全退出 Steam，再点任天堂直连启动。"
+            settings.refreshController()
+            return
+        }
+        guard nintendoInputPreference == "passive" else {
+            nintendoOJDResult = "请先停止 OJD 后台服务，再选择 Steam 直连 · 被动观察。"
+            settings.refreshController()
+            return
+        }
+        // Do not silently stop an external service or overwrite any Steam settings.
+        nintendoOJDResult = launchCompatibleSteam(direct:true) +
+            "\n请确认 OJD 已停止；若未识别，重插 USB 后重试。不会修改 Steam 保存的映射。"
+        settings.refreshController()
+    }
+    func copyNintendoSteamMapping() {
+        guard !nintendoOJDBusy else { return }
+        let board = NSPasteboard.general
+        board.clearContents()
+        nintendoOJDResult = board.setString(NintendoSteamDirect.mapping,forType:.string)
+            ? "已复制 057E:2069 映射。Steam → 测试设备输入 → 设置设备输入 → 从剪贴板粘贴。仅在需要恢复映射时导入。"
+            : "复制失败。"
+        settings.refreshController()
     }
     var nintendoOJDAutoStart: Bool {
         get { defaults.bool(forKey:"nintendoOJDAutoStart") }
@@ -224,12 +247,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nintendoLastGamePoll = now
         // Native Steam games normally run as an app under steamapps/common.
         // Steam itself is not a game; wrappers or nonstandard libraries can use manual mode.
-        let game = nintendoConnected && (nintendoGamePreference == "on" ||
-            (nintendoGamePreference == "auto" && NSWorkspace.shared.runningApplications.contains { app in
+        let game = nintendoGamePreference == "on" ||
+            (nintendoConnected && nintendoGamePreference == "auto" && NSWorkspace.shared.runningApplications.contains { app in
                 guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
                 return [app.bundleURL, app.executableURL].compactMap { $0?.standardizedFileURL.path.lowercased() }
                     .contains { $0.contains("/steamapps/common/") }
-            }))
+            })
         guard force || game != nintendoGaming else { return }
         nintendoGaming = game
         js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: {kind:'gameMode',active:\(game)}}))")
