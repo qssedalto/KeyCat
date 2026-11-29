@@ -54,7 +54,10 @@
   <div class="row">
     <div class="head"><label for="keyboardCompatibility">丝之歌 · 键盘兼容模式</label><input type="checkbox" id="keyboardCompatibility"></div>
     <div class="hint">默认关闭。仅游戏前台且手柄已连接时输出键盘事件。请先禁用该游戏的 Steam Input，避免双重输入。使用游戏默认键盘配置；离开游戏、拔插或隐私模式会释放按键。</div>
-    <div class="hint">B 跳跃 Z，Y 攻击 X，A 绑定 A，X 琴 D，ZR 冲刺 C，ZL 钩索 S，R 技能 F，L 地图 Tab；GL 攻击，GR 跳跃，C 完整地图 M。左摇杆和十字键为方向键。</div>
+    <div class="head" style="margin-top:8px"><label for="keyboardSwapAB">AB 按键互换</label><input type="checkbox" id="keyboardSwapAB"></div>
+    <div class="head" style="margin-top:6px"><label for="keyboardSwapXY">XY 按键互换</label><input type="checkbox" id="keyboardSwapXY"></div>
+    <div class="hint" id="keyboardFaceLayout"></div>
+    <div class="hint">ZR 冲刺 C，ZL 钩索 S，R 技能 F，L 地图 Tab；GL 攻击，GR 跳跃，C 完整地图 M。左摇杆和十字键为方向键。互换仅影响本键盘兼容模式，不改变实体输入统计或 Steam 映射。</div>
     <div class="controllerButtons"><button id="keyboardPermission">授权键盘输出 / 检查权限</button></div>
     <div class="hint" id="keyboardStatus"></div>
   </div>
@@ -104,6 +107,9 @@ window.showPhysicalButtons = state => {
 window.initControllerSettings = state => {
   document.getElementById('controllerResult').textContent=state.result;
   document.getElementById('keyboardCompatibility').checked=state.keyboardCompatibility;
+  document.getElementById('keyboardSwapAB').checked=state.keyboardSwapAB;
+  document.getElementById('keyboardSwapXY').checked=state.keyboardSwapXY;
+  document.getElementById('keyboardFaceLayout').textContent=(state.keyboardSwapAB?'A 跳跃 Z，B 绑定 A':'B 跳跃 Z，A 绑定 A')+'；'+(state.keyboardSwapXY?'X 攻击 X，Y 琴 D':'Y 攻击 X，X 琴 D')+'。';
   document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 KeyCat。';
   for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy;
 };
@@ -112,6 +118,8 @@ document.getElementById('reconnectController').addEventListener('click',()=>send
 document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
 document.getElementById('keyboardCompatibility').addEventListener('change',e=>send({controller:{keyboardCompatibility:e.target.checked}}));
 document.getElementById('keyboardPermission').addEventListener('click',()=>send({controller:{keyboardPermission:true}}));
+document.getElementById('keyboardSwapAB').addEventListener('change',e=>send({controller:{keyboardSwapAB:e.target.checked}}));
+document.getElementById('keyboardSwapXY').addEventListener('change',e=>send({controller:{keyboardSwapXY:e.target.checked}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

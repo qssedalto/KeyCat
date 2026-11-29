@@ -60,7 +60,17 @@ final class NintendoGameKeyboard {
         return 0
     }
 
-    func update(enabled: Bool, connected: Bool, buttons: Set<String>, axes: [Double]) {
+    static func mappedButton(_ button: String, swapAB: Bool, swapXY: Bool) -> String {
+        switch button {
+        case "A" where swapAB: return "B"
+        case "B" where swapAB: return "A"
+        case "X" where swapXY: return "Y"
+        case "Y" where swapXY: return "X"
+        default: return button
+        }
+    }
+
+    func update(enabled: Bool, connected: Bool, buttons: Set<String>, axes: [Double], swapAB: Bool, swapXY: Bool) {
         guard enabled, connected, Self.permitted, let pid = Self.gamePID() else {
             if target != nil { releaseAll() }
             return
@@ -68,7 +78,7 @@ final class NintendoGameKeyboard {
         if target != pid { releaseAll(); target = pid }
         guard axes.count == 4 else { releaseAll(); return }
         x = direction(axes[0],prior:x); y = direction(axes[1],prior:y)
-        var desired = Set(buttons.compactMap { Self.bindings[$0] })
+        var desired = Set(buttons.compactMap { Self.bindings[Self.mappedButton($0,swapAB:swapAB,swapXY:swapXY)] })
         if x < 0 { desired.insert(123) }; if x > 0 { desired.insert(124) }
         if y < 0 { desired.insert(125) }; if y > 0 { desired.insert(126) }
         // After gaining focus/reconnecting, require a neutral controller before sending keys.

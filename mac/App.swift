@@ -84,6 +84,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             settings.refreshController()
         }
     }
+    var nintendoKeyboardSwapAB: Bool {
+        get { defaults.bool(forKey:"nintendoKeyboardSwapAB") }
+        set {
+            guard newValue != nintendoKeyboardSwapAB else { return }
+            nintendoGameKeyboard.releaseAll()
+            defaults.set(newValue,forKey:"nintendoKeyboardSwapAB")
+        }
+    }
+    var nintendoKeyboardSwapXY: Bool {
+        get { defaults.bool(forKey:"nintendoKeyboardSwapXY") }
+        set {
+            guard newValue != nintendoKeyboardSwapXY else { return }
+            nintendoGameKeyboard.releaseAll()
+            defaults.set(newValue,forKey:"nintendoKeyboardSwapXY")
+        }
+    }
     var nintendoKeyboardPermission: Bool { NintendoGameKeyboard.permitted }
     func requestNintendoKeyboardPermission() {
         NintendoGameKeyboard.requestPermission()
@@ -91,7 +107,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     private func updateNintendoKeyboard() {
         nintendoGameKeyboard.update(enabled:statusReports && nintendoKeyboardCompatibility && !privacy,
-            connected:nintendoConnected,buttons:nintendoPhysicalButtons,axes:nintendoKeyboardAxes)
+            connected:nintendoConnected,buttons:nintendoPhysicalButtons,axes:nintendoKeyboardAxes,
+            swapAB:nintendoKeyboardSwapAB,swapXY:nintendoKeyboardSwapXY)
     }
 
     private func steamAlreadyRunning() -> Bool {

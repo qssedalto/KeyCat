@@ -51,7 +51,9 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             "busy":app.nintendoDiagnosticBusy,
             "result":app.nintendoResult,
             "keyboardCompatibility":app.nintendoKeyboardCompatibility,
-            "keyboardPermission":app.nintendoKeyboardPermission
+            "keyboardPermission":app.nintendoKeyboardPermission,
+            "keyboardSwapAB":app.nintendoKeyboardSwapAB,
+            "keyboardSwapXY":app.nintendoKeyboardSwapXY
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject:state),
               let json = String(data:bytes,encoding:.utf8) else { return }
@@ -76,6 +78,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 app.launchNintendoDirectSteam()
             } else if let enabled = controller["keyboardCompatibility"] as? Bool {
                 app.nintendoKeyboardCompatibility = enabled
+            } else if let enabled = controller["keyboardSwapAB"] as? Bool {
+                app.nintendoKeyboardSwapAB = enabled
+            } else if let enabled = controller["keyboardSwapXY"] as? Bool {
+                app.nintendoKeyboardSwapXY = enabled
             } else if controller["keyboardPermission"] as? Bool == true {
                 app.requestNintendoKeyboardPermission()
             } else if controller["reconnect"] as? Bool == true {
