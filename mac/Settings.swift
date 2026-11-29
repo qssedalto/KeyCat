@@ -49,7 +49,9 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         guard let app, let view else { return }
         let state: [String:Any] = [
             "busy":app.nintendoDiagnosticBusy,
-            "result":app.nintendoResult
+            "result":app.nintendoResult,
+            "keyboardCompatibility":app.nintendoKeyboardCompatibility,
+            "keyboardPermission":app.nintendoKeyboardPermission
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject:state),
               let json = String(data:bytes,encoding:.utf8) else { return }
@@ -72,6 +74,10 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true else { return }
             if controller["steamDirect"] as? Bool == true {
                 app.launchNintendoDirectSteam()
+            } else if let enabled = controller["keyboardCompatibility"] as? Bool {
+                app.nintendoKeyboardCompatibility = enabled
+            } else if controller["keyboardPermission"] as? Bool == true {
+                app.requestNintendoKeyboardPermission()
             } else if controller["reconnect"] as? Bool == true {
                 app.reconnectNintendoInput()
             } else if controller["switch2TransportCheck"] as? Bool == true {

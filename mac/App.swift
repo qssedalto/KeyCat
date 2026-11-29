@@ -74,6 +74,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var nintendoResult = "USB 连接手柄后，使用任天堂直连启动 Steam。"
     private(set) var nintendoPhysicalButtons = Set<String>()
     private var steamDirectProcess: Process?
+    private let nintendoGameKeyboard = NintendoGameKeyboard()
+    private var nintendoKeyboardAxes = [0.0, 0.0, 0.0, 0.0]
+    var nintendoKeyboardCompatibility: Bool {
+        get { defaults.bool(forKey:"nintendoKeyboardCompatibility") }
+        set {
+            nintendoGameKeyboard.releaseAll()
+            defaults.set(newValue,forKey:"nintendoKeyboardCompatibility")
+            settings.refreshController()
+        }
+    }
+    var nintendoKeyboardPermission: Bool { NintendoGameKeyboard.permitted }
+    func requestNintendoKeyboardPermission() {
+        NintendoGameKeyboard.requestPermission()
+        settings.refreshController()
+    }
+    private func updateNintendoKeyboard() {
+        nintendoGameKeyboard.update(enabled:statusReports && nintendoKeyboardCompatibility && !privacy,
+            connected:nintendoConnected,buttons:nintendoPhysicalButtons,axes:nintendoKeyboardAxes)
+    }
 
     private func steamAlreadyRunning() -> Bool {
         if steamDirectProcess?.isRunning == true { return true }
@@ -243,6 +262,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 physicalMotion.setRecording(statusReports && !newValue)
             }
             defaults.set(newValue, forKey: "privacy")
+            if newValue { nintendoGameKeyboard.releaseAll() }
         }
     }
     /// Clicks always pass through to the window underneath; the menu is then reached from the menu bar.
@@ -335,7 +355,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let connected = kind == "connected"
                     if connected != self.nintendoConnected {
                         self.nintendoConnected = connected
-                        if !connected { self.nintendoAxes = [0, 0, 0, 0]; self.nintendoPhysicalButtons.removeAll() }
+                        if !connected {
+                            self.nintendoAxes = [0, 0, 0, 0]; self.nintendoKeyboardAxes = [0, 0, 0, 0]
+                            self.nintendoPhysicalButtons.removeAll(); self.nintendoGameKeyboard.releaseAll()
+                        }
                         self.settings.refreshPhysicalButtons()
                         NSLog("KeyCat Nintendo: %@", kind)
                         self.pollNintendoGameMode(force: true)
@@ -348,7 +371,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     self.settings.refreshPhysicalButtons()
                 } else if kind == "sticks", let raw = event["raw"] as? [Int], raw.count == 4 {
                     self.nintendoAxes = raw
+                    if let axes = event["axes"] as? [Double], axes.count == 4 { self.nintendoKeyboardAxes = axes }
                 }
+                self.updateNintendoKeyboard()
             }
         }
         nintendoController.onButtonDown = { [weak self] name in
@@ -362,6 +387,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        nintendoGameKeyboard.releaseAll()
         nintendoController.stop()
         feedbackOverlay.reset()
 
@@ -495,6 +521,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
+        updateNintendoKeyboard()
         pollNintendoGameMode()
         physicalMotion.setRecording(statusReports && !privacy)
         flushPhysicalMotion()
@@ -834,6 +861,8 @@ private let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
     guard let refcon else { return Unmanaged.passUnretained(event) }
     let app = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
     MainActor.assumeIsolated {
+        // Don't count or animate our own generated game keyboard events again.
+        if event.getIntegerValueField(.eventSourceUserData) == NintendoGameKeyboard.marker { return }
         if type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue) {
             if let native = NSEvent(cgEvent: event) {
                 app.handleSystemKey(native)

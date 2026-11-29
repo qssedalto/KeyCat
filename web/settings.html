@@ -52,6 +52,13 @@
     <div class="hint">Steam 可能继续显示第一代轮廓；GL、GR、C 在测试页下方显示。避免再次使用 Steam 的按键设置编辑器，以免过滤扩展映射。</div>
   </div>
   <div class="row">
+    <div class="head"><label for="keyboardCompatibility">丝之歌 · 键盘兼容模式</label><input type="checkbox" id="keyboardCompatibility"></div>
+    <div class="hint">默认关闭。仅游戏前台且手柄已连接时输出键盘事件。请先禁用该游戏的 Steam Input，避免双重输入。使用游戏默认键盘配置；离开游戏、拔插或隐私模式会释放按键。</div>
+    <div class="hint">B 跳跃 Z，Y 攻击 X，A 绑定 A，X 琴 D，ZR 冲刺 C，ZL 钩索 S，R 技能 F，L 地图 Tab；GL 攻击，GR 跳跃，C 完整地图 M。左摇杆和十字键为方向键。</div>
+    <div class="controllerButtons"><button id="keyboardPermission">授权键盘输出 / 检查权限</button></div>
+    <div class="hint" id="keyboardStatus"></div>
+  </div>
+  <div class="row">
     <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
     <div id="physicalButtons" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
   </div>
@@ -96,11 +103,15 @@ window.showPhysicalButtons = state => {
 };
 window.initControllerSettings = state => {
   document.getElementById('controllerResult').textContent=state.result;
+  document.getElementById('keyboardCompatibility').checked=state.keyboardCompatibility;
+  document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 KeyCat。';
   for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy;
 };
 document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));
 document.getElementById('reconnectController').addEventListener('click',()=>send({controller:{reconnect:true}}));
 document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
+document.getElementById('keyboardCompatibility').addEventListener('change',e=>send({controller:{keyboardCompatibility:e.target.checked}}));
+document.getElementById('keyboardPermission').addEventListener('click',()=>send({controller:{keyboardPermission:true}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;
