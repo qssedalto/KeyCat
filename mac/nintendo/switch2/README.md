@@ -9,3 +9,5 @@ The native observer retries after helper exit/open failure. The existing bounded
 Run `sh mac/nintendo/switch2/build.sh`. The report encoder is test-only and is not compiled into KeyCat; it creates no virtual device. Tests cover all button bits, four axes, invalid values and 4096 deterministic round trips. The decoder layout agrees with the pinned [SDL Switch 2 consumer](https://github.com/libsdl-org/SDL/blob/3b9070fc1a47c4dffc0d60ebad7868e227510b1b/src/joystick/hidapi/SDL_hidapi_switch2.c). Unknown status/header/motion/battery bytes in fixtures are not hardware semantics.
 
 The previous OJD/virtual experiments are recoverable in Git history (7d6d447), not in the runtime or current settings.
+
+Hot-plug recovery: removal rebuilds the shared HID manager after 0.5 seconds. A matching device with no valid reports for 8 seconds rebuilds the reader after 1 second. Activation is guarded by the attachment registry ID across reader restarts and is disallowed while Steam is detected running. Recovery cannot override exclusive HID ownership or make Steam initialize an inactive device. Verify on the actual Mac after unplug/replug, both with Steam idle and in-game.

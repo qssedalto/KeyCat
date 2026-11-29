@@ -112,7 +112,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard statusReports, !nintendoDiagnosticBusy else { return }
         nintendoController.stop()
         startNintendoController()
-        nintendoResult = "已请求重新连接共享 HID 观察器。Steam 运行时不会发送 USB 激活指令。"
+        nintendoResult = "已请求重新连接共享 HID 观察器。拔插或报告中断会自动恢复；Steam 运行时不抢占 USB 激活接口。"
         settings.refreshController()
     }
     func runNintendoSwitch2TransportCheck() {

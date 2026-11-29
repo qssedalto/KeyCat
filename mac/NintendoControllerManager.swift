@@ -7,8 +7,10 @@ final class NintendoControllerManager {
     private struct Message: Decodable { let kind: String; let device: String?; let hex: String? }
     private var monitor: Process?, activation: Process?, pipe: Pipe?, timer: Timer?
     private var generation = UUID(), data = Data()
-    private var device: String?, connected = Set<String>(), attempted = false
-    private var attachedAt = 0.0, lastReport: Double?, state: NintendoUSB09State?
+    private var device: String?, connected = Set<String>()
+    // Registry IDs identify each attachment; keep the activation guard across reader restarts.
+    private var attemptedDevice: String?
+    private var attachedAt = 0.0, nextActivationCheck = 0.0, lastReport: Double?, state: NintendoUSB09State?
     private var axesDirty = false, announced = false
     // Activation is a bounded fallback, not a competing game driver.
     var canActivateUSB: (() -> Bool)?
@@ -53,10 +55,10 @@ final class NintendoControllerManager {
             readerEnded()
         }
     }
-    private func readerEnded() {
+    private func readerEnded(delay: TimeInterval = 3) {
         stop()
         let token = generation
-        DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now()+delay) { [weak self] in
             guard let self = self, self.generation == token else { return }
             self.start()
         }
@@ -91,7 +93,16 @@ final class NintendoControllerManager {
             if device == nil { select(id) }
         case "disconnected":
             connected.remove(id)
-            if device == id { resetDevice(); device = nil; if let next = connected.sorted().first { select(next) } }
+            if attemptedDevice == id { attemptedDevice = nil }
+            if device == id {
+                resetDevice(); device = nil
+                if let next = connected.sorted().first { select(next) }
+                else {
+                    // Rebuild the HID manager after removal rather than relying on a stale callback registration.
+                    onDiagnostic?("USB removed; rebuilding shared HID observer")
+                    readerEnded(delay:0.5)
+                }
+            }
         case "report":
             guard device == id, let hex = m.hex, hex.utf8.count == 128 else { return }
             let chars = Array(hex.utf8)
@@ -109,6 +120,8 @@ final class NintendoControllerManager {
     }
     private func accept(_ next: NintendoUSB09State) {
         lastReport = now
+        // A valid stream already exists; don't send activation later for the same attachment.
+        attemptedDevice = device
         if let old = state {
             for edge in next.edges(from: old.mask) {
                 emit(["kind":"button", "name":edge.name, "down":edge.down])
@@ -122,21 +135,29 @@ final class NintendoControllerManager {
         state = next; axesDirty = true
     }
     private func select(_ id: String) {
-        device = id; attachedAt = now; attempted = false; lastReport = nil
+        device = id; attachedAt = now; nextActivationCheck = now+1; lastReport = nil
     }
     private func resetDevice() {
         if announced { emit(["kind":"disconnected"]) }
         state = nil; lastReport = nil; axesDirty = false; announced = false
     }
     private func tick() {
-        guard device != nil else { return }
+        guard let id = device else { return }
         if let last = lastReport, now-last > 1.5 {
-            resetDevice(); attempted = true
-            onDiagnostic?("Input timed out; waiting for reports or reconnection")
+            resetDevice()
+            attachedAt = now; nextActivationCheck = now+1
+            onDiagnostic?("Input timed out; waiting briefly for valid HID reports")
         }
-        if lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil {
-            attachedAt = now // Check Steam ownership at most once per second while waiting.
-            if canActivateUSB?() == true { attempted = true; activate() }
+        if lastReport == nil {
+            if now-attachedAt >= 8 && activation == nil {
+                onDiagnostic?("No valid HID reports for 8 seconds; rebuilding shared observer")
+                readerEnded(delay:1)
+                return
+            }
+            if now >= nextActivationCheck && attemptedDevice != id && connected.count == 1 && activation == nil {
+                nextActivationCheck = now+1
+                if canActivateUSB?() == true { attemptedDevice = id; activate() }
+            }
         }
         if axesDirty, let s = state {
             axesDirty = false; emit(["kind":"sticks", "raw":s.axes, "axes":calibration.normalized(s.axes)])
