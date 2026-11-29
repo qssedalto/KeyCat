@@ -47,7 +47,7 @@
 <div class="card" id="controllerSettings">
   <div class="row">
     <div>Switch 2 Pro Controller · 原生 USB</div>
-    <div class="hint">直接读取实体 057E:2069，不创建虚拟手柄。首次迁移请确保旧 OJD 服务已停止。先完全退出 Steam，再点击启动；完整 21 键映射随本次 Steam 进程加载，不需手动复制。</div>
+    <div class="hint">原生直连仅在 OJD 停止时使用。若 OJD 正在运行，正常启动 Steam 即可。原生直连启动前请完全退出 Steam；完整 21 键映射随本次进程加载。</div>
     <div class="controllerButtons"><button id="steamDirect">Steam 任天堂直连启动</button><button id="reconnectController">重新连接手柄</button></div>
     <div class="hint">Steam 可能继续显示第一代轮廓；GL、GR、C 在测试页下方显示。避免再次使用 Steam 的按键设置编辑器，以免过滤扩展映射。</div>
   </div>
@@ -62,15 +62,9 @@
     <div class="hint" id="keyboardStatus"></div>
   </div>
   <div class="row">
-    <div>OJD 原生手柄 / 震动增强（实验）</div>
-    <div class="hint">使用已安装的官方签名 OJD；不修改驱动。原生观察不改变游戏输入与震动。增强模式要求原有虚拟设备确实已停用，否则拒绝创建第二个控制器。正常启动 Steam，关闭该游戏 Steam Input 与键盘兼容。</div>
-    <div class="head" style="margin-top:8px"><label for="ojdGain">震动增益</label><span class="value" id="ojdGainValue"></span></div>
-    <input type="range" id="ojdGain" min="100" max="300" step="10">
-    <div class="head"><label for="ojdFloor">非零最低强度</label><span class="value" id="ojdFloorValue"></span></div>
-    <input type="range" id="ojdFloor" min="0" max="30" step="1">
-    <div class="hint">仅增强 feed 收到的真实游戏震动，零保持零；参数在下次启动增强时生效。增强沿用 AB/XY 互换设置。</div>
-    <div class="controllerButtons"><button id="ojdObserve">OJD 原生观察</button><button id="ojdEnhance">尝试震动增强</button><button id="ojdStop">停止桥接</button></div>
-    <div class="hint" id="ojdModeStatus"></div>
+    <div class="head"><label for="inputPreference">手柄输入来源</label><select id="inputPreference"><option value="auto">自动选择（推荐）</option><option value="native">原生 USB / HID</option><option value="ojd">OJD 只读观察</option></select></div>
+    <div class="hint" id="inputSourceStatus"></div>
+    <div class="hint">OJD 运行时由它负责游戏输入及震动，KeyCat 仅观察实体按键。原生模式须确认 OJD 已停止，不创建额外虚拟手柄，不更改 Steam 设置。</div>
   </div>
   <div class="row">
     <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
@@ -117,17 +111,16 @@ window.showPhysicalButtons = state => {
 };
 window.initControllerSettings = state => {
   document.getElementById('controllerResult').textContent=state.result;
-  const running=state.ojdMode!=='off';
-  for (const id of ['ojdObserve','ojdEnhance','ojdGain','ojdFloor']) document.getElementById(id).disabled=running;
-  document.getElementById('ojdStop').disabled=!running;
-  for (const key of ['ojdGain','ojdFloor']) {document.getElementById(key).value=state[key];document.getElementById(key+'Value').textContent=state[key]+'%';}
-  document.getElementById('ojdModeStatus').textContent=state.ojdMode==='enhance'?'增强实验进行中':state.ojdMode==='observe'?'OJD 原生观察中':'桥接未运行';
+  const native=state.inputSource==='native';
+  document.getElementById('inputPreference').value=state.inputPreference;
+  document.getElementById('inputSourceStatus').textContent=native?'当前：原生 HID':state.inputSource==='ojd'?'当前：OJD 只读观察（震动不干预）':'等待确认输入来源';
+  document.getElementById('keyboardCompatibility').disabled=!native;
   document.getElementById('keyboardCompatibility').checked=state.keyboardCompatibility;
   document.getElementById('keyboardSwapAB').checked=state.keyboardSwapAB;
   document.getElementById('keyboardSwapXY').checked=state.keyboardSwapXY;
   document.getElementById('keyboardFaceLayout').textContent=(state.keyboardSwapAB?'A 跳跃 Z，B 绑定 A':'B 跳跃 Z，A 绑定 A')+'；'+(state.keyboardSwapXY?'X 攻击 X，Y 琴 D':'Y 攻击 X，X 琴 D')+'。';
   document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 KeyCat。';
-  for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy || (id!=='switch2TransportCheck' && running);
+  for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy || (id==='steamDirect' && !native);
 };
 document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));
 document.getElementById('reconnectController').addEventListener('click',()=>send({controller:{reconnect:true}}));
@@ -136,12 +129,7 @@ document.getElementById('keyboardCompatibility').addEventListener('change',e=>se
 document.getElementById('keyboardPermission').addEventListener('click',()=>send({controller:{keyboardPermission:true}}));
 document.getElementById('keyboardSwapAB').addEventListener('change',e=>send({controller:{keyboardSwapAB:e.target.checked}}));
 document.getElementById('keyboardSwapXY').addEventListener('change',e=>send({controller:{keyboardSwapXY:e.target.checked}}));
-for (const [id,mode] of [['ojdObserve','observe'],['ojdEnhance','enhance'],['ojdStop','off']]) document.getElementById(id).addEventListener('click',()=>send({controller:{ojdMode:mode}}));
-for (const key of ['ojdGain','ojdFloor']) {
-  const el=document.getElementById(key);
-  el.addEventListener('input',()=>document.getElementById(key+'Value').textContent=el.value+'%');
-  el.addEventListener('change',()=>send({controller:{[key]:Number(el.value)}}));
-}
+document.getElementById('inputPreference').addEventListener('change',e=>send({controller:{inputPreference:e.target.value}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

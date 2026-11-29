@@ -16,7 +16,7 @@ cp mac/KeyCat.icns "$APP/Contents/Resources/KeyCat.icns"
 ditto web "$APP/Contents/Resources/web"
 zsh mac/nintendo/build-helpers.sh "$APP/Contents/MacOS"
 for arch in arm64 x86_64; do
-    xcrun swiftc -O -swift-version 5 -target "$arch-apple-macosx13.0" -framework GameController \
+    xcrun swiftc -O -swift-version 5 -target "$arch-apple-macosx13.0" \
         -o "build/arch/NintendoOJDBridge-$arch" mac/nintendo/ojd-bridge/main.swift
 done
 lipo -create build/arch/NintendoOJDBridge-arm64 build/arch/NintendoOJDBridge-x86_64 -output "$APP/Contents/MacOS/NintendoOJDBridge"

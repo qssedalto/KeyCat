@@ -54,9 +54,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             "keyboardPermission":app.nintendoKeyboardPermission,
             "keyboardSwapAB":app.nintendoKeyboardSwapAB,
             "keyboardSwapXY":app.nintendoKeyboardSwapXY,
-            "ojdMode":app.nintendoOJDMode,
-            "ojdGain":app.nintendoOJDGain,
-            "ojdFloor":app.nintendoOJDFloor
+            "inputPreference":app.nintendoInputPreference,
+            "inputSource":app.nintendoInputSource
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject:state),
               let json = String(data:bytes,encoding:.utf8) else { return }
@@ -79,13 +78,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true else { return }
             if controller["steamDirect"] as? Bool == true {
                 app.launchNintendoDirectSteam()
-            } else if let mode = controller["ojdMode"] as? String {
-                if mode=="off" {app.stopNintendoOJD()}
-                else if ["observe","enhance"].contains(mode) {app.startNintendoOJD(mode)}
-            } else if let gain = controller["ojdGain"] as? Int {
-                app.nintendoOJDGain=gain
-            } else if let floor = controller["ojdFloor"] as? Int {
-                app.nintendoOJDFloor=floor
+            } else if let mode = controller["inputPreference"] as? String {
+                app.nintendoInputPreference=mode
             } else if let enabled = controller["keyboardCompatibility"] as? Bool {
                 app.nintendoKeyboardCompatibility = enabled
             } else if let enabled = controller["keyboardSwapAB"] as? Bool {

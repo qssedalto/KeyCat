@@ -15,6 +15,8 @@ final class NintendoControllerManager {
     private var attachedAt = 0.0, lastReport: Double?, state: NintendoUSB09State?
     private var axesDirty = false, announced = false
     var calibration = NintendoStickCalibration()
+    // Router grants USB initialization only when OJD has been confirmed stopped.
+    var allowActivation = false
     var onEvent: (([String: Any]) -> Void)?
     // Wire to existing statistics privacy gates; only physical new down edges arrive here.
     var onButtonDown: ((String) -> Void)?
@@ -160,7 +162,7 @@ final class NintendoControllerManager {
             // Steam may enumerate the device without initializing USB report 0x09.
             // The helper refuses exclusive owners, opens only interface 1 without seize,
             // and verifies the single known activation response before closing.
-            if now >= nextActivationCheck && attemptedDevice == id && activationFailures < 2 && connected.count == 1 && activation == nil {
+            if allowActivation && now >= nextActivationCheck && attemptedDevice == id && activationFailures < 2 && connected.count == 1 && activation == nil {
                 activationFailures += 1; nextActivationCheck = now+4
                 activate()
             }
