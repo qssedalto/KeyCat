@@ -1,0 +1,91 @@
+diff --git a/Sources/OpenJoystickDriverKit/Output/HID/Xbox/XboxSeriesBluetoothReport.swift b/Sources/OpenJoystickDriverKit/Output/HID/Xbox/XboxSeriesBluetoothReport.swift
+--- a/Sources/OpenJoystickDriverKit/Output/HID/Xbox/XboxSeriesBluetoothReport.swift
++++ b/Sources/OpenJoystickDriverKit/Output/HID/Xbox/XboxSeriesBluetoothReport.swift
+@@ -17,5 +17,5 @@
+ /// - `0x03` (output, 8 bytes): actuator enable mask, then left trigger, right trigger, left and
+ ///   right motor magnitudes `0...100`, duration, start delay and loop count.
+-/// - `0x04` (input): battery strength. OJD does not send it.
++/// - `0x04` (input): synthetic full battery for a wired-only compatibility setup.
+ public enum XboxSeriesBluetoothHIDDescriptor {
+   /// Report ID of the Guide input report.
+@@ -132,9 +132,13 @@
+   }
+ 
+-  /// Report 2, which carries Guide.
+-  public func buildAuxiliaryInputReports(from state: VirtualGamepadState) -> [[UInt8]] {
+-    let guide = state.buttons & (1 << UInt32(GamepadHIDDescriptor.ButtonBit.guide.rawValue)) != 0
+-    return [[XboxSeriesBluetoothHIDDescriptor.guideReportID, guide ? 1 : 0]]
+-  }
++  /// Xbox battery flags: level 3 (full), power-source bits 0 (USB/charging).
++  /// This is a synthetic value, not a measurement of the physical controller.
++  static let wiredFullBatteryReport: [UInt8] = [0x04, 0x03]
++
++  /// Report 2 carries Guide; report 4 carries synthetic battery status.
++  public func buildAuxiliaryInputReports(from state: VirtualGamepadState) -> [[UInt8]] {
++    let guide = state.buttons & (1 << UInt32(GamepadHIDDescriptor.ButtonBit.guide.rawValue)) != 0
++    return [[XboxSeriesBluetoothHIDDescriptor.guideReportID, guide ? 1 : 0], Self.wiredFullBatteryReport]
++  }
+ }
+ 
+diff --git a/Sources/OpenJoystickDriverKit/Output/Backends/UserSpaceOutputDispatcher/InputReportState.swift b/Sources/OpenJoystickDriverKit/Output/Backends/UserSpaceOutputDispatcher/InputReportState.swift
+--- a/Sources/OpenJoystickDriverKit/Output/Backends/UserSpaceOutputDispatcher/InputReportState.swift
++++ b/Sources/OpenJoystickDriverKit/Output/Backends/UserSpaceOutputDispatcher/InputReportState.swift
+@@ -35,5 +35,8 @@
+       Current(
+         report: format.buildInputReport(from: neutral),
+-        deliveredAuxiliaryReports: format.buildAuxiliaryInputReports(from: neutral)
++        // Keep the initial Guide suppression, but do not suppress the first battery report.
++        deliveredAuxiliaryReports: format is XboxSeriesBluetoothHIDReportFormat
++          ? Array(format.buildAuxiliaryInputReports(from: neutral).dropLast())
++          : format.buildAuxiliaryInputReports(from: neutral)
+       )
+     )
+@@ -114,8 +117,10 @@
+         throw VirtualHostReportError.malformed
+       }
+-      guard type == .input, identifier == format.inputReportID ?? 0 else {
+-        throw VirtualHostReportError.unsupported
+-      }
+-      return Array(current.report.prefix(maxSize))
++      guard type == .input else { throw VirtualHostReportError.unsupported }
++      if format is XboxSeriesBluetoothHIDReportFormat, identifier == 0x04 {
++        return Array(XboxSeriesBluetoothHIDReportFormat.wiredFullBatteryReport.prefix(maxSize))
++      }
++      guard identifier == format.inputReportID ?? 0 else { throw VirtualHostReportError.unsupported }
++      return Array(current.report.prefix(maxSize))
+     }
+   }
+diff --git a/Tests/OpenJoystickDriverKitTests/Output/HID/Xbox/XboxSeriesBluetoothReportTests.swift b/Tests/OpenJoystickDriverKitTests/Output/HID/Xbox/XboxSeriesBluetoothReportTests.swift
+--- a/Tests/OpenJoystickDriverKitTests/Output/HID/Xbox/XboxSeriesBluetoothReportTests.swift
++++ b/Tests/OpenJoystickDriverKitTests/Output/HID/Xbox/XboxSeriesBluetoothReportTests.swift
+@@ -55,6 +55,6 @@
+     expected[15] = 0x10
+     #expect(format.buildInputReport(from: guide) == expected)
+-    #expect(format.buildAuxiliaryInputReports(from: guide) == [[2, 1]])
+-    #expect(format.buildAuxiliaryInputReports(from: VirtualGamepadState()) == [[2, 0]])
++    #expect(format.buildAuxiliaryInputReports(from: guide) == [[2, 1], [4, 3]])
++    #expect(format.buildAuxiliaryInputReports(from: VirtualGamepadState()) == [[2, 0], [4, 3]])
+   }
+ 
+diff --git a/Tests/OpenJoystickDriverKitTests/Output/Backends/UserSpaceOutputDispatcher/InputReportStateTests.swift b/Tests/OpenJoystickDriverKitTests/Output/Backends/UserSpaceOutputDispatcher/InputReportStateTests.swift
+--- a/Tests/OpenJoystickDriverKitTests/Output/Backends/UserSpaceOutputDispatcher/InputReportStateTests.swift
++++ b/Tests/OpenJoystickDriverKitTests/Output/Backends/UserSpaceOutputDispatcher/InputReportStateTests.swift
+@@ -44,6 +44,16 @@
+   }
+ 
+-  @Test
+-  func genericVirtualOutputTriggersReturnToTheirExactPreActuationReport() {
++  @Test
++  func xboxSeriesSyntheticBatteryIsDeliveredOnceAndQueryable() throws {
++    let state = UserSpaceInputReportState(format: XboxSeriesBluetoothHIDReportFormat())
++    #expect(state.claimChangedAuxiliaryReports() == [[4, 3]])
++    #expect(state.claimChangedAuxiliaryReports().isEmpty)
++    #expect(try state.hostReport(type: .input, reportID: 4, maxSize: 2) == [4, 3])
++    _ = state.update { $0.buttons = 1 << GamepadHIDDescriptor.ButtonBit.guide.rawValue }
++    #expect(state.claimChangedAuxiliaryReports() == [[2, 1]])
++  }
++
++  @Test
++  func genericVirtualOutputTriggersReturnToTheirExactPreActuationReport() {
+     let format = OJDGenericGamepadFormat()
+     let firstSession = UserSpaceInputReportState(format: format)
