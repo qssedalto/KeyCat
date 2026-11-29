@@ -17,3 +17,7 @@ Next gates: (1) collect consumer binding requirements for the actual Steam build
 The experimental wired full-battery patch in ../ojd/patches is retained, not deployed. Neither it nor this encoder changes the signed runtime.
 
 Reference: SDL source above (zlib licensed, code/logic contributed by Valve; this encoder is KeyCat's independently written inverse of its existing decoder, not a copied SDL implementation).
+
+## Direct physical route experiment
+
+Before developing a USB emulator, test the real USB interface with Steam as the initializer. KeyCat now offers a passive native input source: the existing shared HID observer reads 0x09 without opening Interface 1 or sending the activation command. On reader exit it retries after 3 seconds while selected; a running reader whose individual device open fails may require unplug/replug. It cannot override exclusive HID ownership. No OJD service changes happen on selection; explicitly stop OJD and restart Steam normally first. Switch back to OJD subscription if the test fails. This is a direct physical route, not a virtual Switch 2 implementation. The read-only registry check lists matching IOUSBHostDevice children and candidate IOHIDDevice nodes without opening them. A missing interface in direct children is inconclusive; a present interface does not prove Bulk access. The user's currently tested Xbox route is preserved. macOS hardware validation pending.

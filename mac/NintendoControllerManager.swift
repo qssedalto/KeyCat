@@ -11,6 +11,7 @@ final class NintendoControllerManager {
     private var attachedAt = 0.0, lastReport: Double?, state: NintendoUSB09State?
     private var axesDirty = false, announced = false
     private var useOJD = false
+    private var passiveUSB = false
     var calibration = NintendoStickCalibration()
     var onEvent: (([String: Any]) -> Void)?
     // Wire to existing statistics privacy gates; only physical new down edges arrive here.
@@ -18,13 +19,14 @@ final class NintendoControllerManager {
     var onDiagnostic: ((String) -> Void)?
     private var now: Double { ProcessInfo.processInfo.systemUptime }
 
-    func start(ojd: Bool = false) {
+    func start(ojd: Bool = false, passive: Bool = false) {
         precondition(Thread.isMainThread)
         guard monitor == nil else { return }
         let token = UUID(); generation = token
         guard let root = Bundle.main.executableURL?.deletingLastPathComponent() else { return }
         let process = Process(), output = Pipe()
         useOJD = ojd
+        passiveUSB = !ojd && passive
         if ojd {
             let cli = "/usr/local/bin/ojd"
             guard FileManager.default.isExecutableFile(atPath: cli) else {
@@ -35,6 +37,7 @@ final class NintendoControllerManager {
             onDiagnostic?("OJD input subscription; native HID and USB activation disabled")
         } else {
             process.executableURL = root.appendingPathComponent("NintendoHIDStream")
+            if passiveUSB { onDiagnostic?("Steam direct experiment: shared HID observer only; USB activation disabled") }
         }
         process.standardOutput = output
         process.standardError = FileHandle.standardError
@@ -63,13 +66,13 @@ final class NintendoControllerManager {
         }
     }
     private func readerEnded() {
-        let retry = useOJD
+        let retry = useOJD, passive = passiveUSB
         stop()
         let token = generation
-        if retry {
+        if retry || passive {
             DispatchQueue.main.asyncAfter(deadline: .now()+3) { [weak self] in
                 guard let self = self, self.generation == token else { return }
-                self.start(ojd:true)
+                self.start(ojd:retry,passive:passive)
             }
         }
     }
@@ -167,7 +170,7 @@ final class NintendoControllerManager {
             resetDevice(); attempted = true
             onDiagnostic?("Input timed out; waiting for reports or reconnection")
         }
-        if !useOJD && lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil {
+        if !useOJD && !passiveUSB && lastReport == nil && !attempted && now-attachedAt > 1 && connected.count == 1 && activation == nil {
             attempted = true; activate()
         }
         if axesDirty, let s = state {

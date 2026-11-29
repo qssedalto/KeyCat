@@ -75,7 +75,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         if let controller = body["controller"] as? [String:Any] {
             // Only local main-frame settings can change driver state; no arbitrary CLI arguments.
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true else { return }
-            if let source = controller["source"] as? String, ["native","ojd"].contains(source) {
+            if let source = controller["source"] as? String, ["native","ojd","passive"].contains(source) {
                 app.nintendoInputPreference = source
             } else if let autoStart = controller["autoStart"] as? Bool {
                 app.nintendoOJDAutoStart = autoStart
@@ -88,6 +88,8 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 app.nintendoExtraMapping = values
             } else if let name = controller["action"] as? String, let action = NintendoOJDAction(rawValue:name) {
                 app.runNintendoOJDAction(action)
+            } else if controller["switch2TransportCheck"] as? Bool == true {
+                app.runNintendoSwitch2TransportCheck()
             } else if controller["switch2SelfTest"] as? Bool == true {
                 app.runNintendoSwitch2SelfTest()
             } else if controller["download"] as? Bool == true {

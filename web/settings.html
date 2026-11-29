@@ -47,9 +47,9 @@
 <div class="card" id="controllerSettings">
   <div class="row">
     <div class="head"><label for="controllerSource">输入来源</label>
-      <select id="controllerSource"><option value="native">KeyCat 原生 USB</option><option value="ojd">OJD 订阅</option></select>
+      <select id="controllerSource"><option value="native">KeyCat 原生 USB</option><option value="ojd">OJD 订阅</option><option value="passive">Steam 直连 · 被动观察（实验）</option></select>
     </div>
-    <div class="hint">OJD 模式只订阅状态，不争抢 HID；游戏输出由已授权的 OJD 服务负责。</div>
+    <div class="hint">OJD 只订阅状态；被动观察不发送 USB 激活指令，由 Steam 尝试直接驱动物理手柄。两者都不创建额外虚拟设备。</div>
   </div>
   <div class="row">
     <div class="head"><label for="ojdAutoStart">随 KeyCat 后台启动 OJD</label><input type="checkbox" id="ojdAutoStart"></div>
@@ -84,7 +84,8 @@
   <div class="row">
     <div>Switch 2 原生协议（实验）</div>
     <div class="hint">离线验证完整 21 键和四轴的 USB 0x09 编码。不创建虚拟手柄、不修改签名驱动；Steam 原生模拟需要 USB Bulk 接口支持。</div>
-    <div class="controllerButtons"><button id="switch2SelfTest">运行 Switch 2 协议自检</button></div>
+    <div class="controllerButtons"><button id="switch2SelfTest">运行 Switch 2 协议自检</button><button id="switch2TransportCheck">检查 USB / HID 传输层</button></div>
+    <div class="hint">直连实验：退出 Steam → 停止 OJD 后台服务 → 选择被动观察 → 重插 USB → 正常启动 Steam（不使用兼容启动）。若 Steam 或小猫无输入，退出 Steam 并恢复 OJD 订阅与原生兼容启动。被动观察仍可能因 Steam 独占 HID 而失败。</div>
   </div>
   <div class="row"><div class="hint">诊断结果（可复制）</div><pre id="ojdResult">点击检查驱动状态。</pre></div>
 </div>
@@ -153,6 +154,7 @@ window.initControllerSettings = state => {
   letterLayout.value=String(state.letters);
   letterLayout.disabled=state.busy;
   document.getElementById('switch2SelfTest').disabled=state.busy;
+  document.getElementById('switch2TransportCheck').disabled=state.busy;
   for(const [name,select] of Object.entries(extras)) { select.value=state.extras[name]||'native'; select.disabled=state.busy; }
 };
 controllerSource.addEventListener('change', () => send({controller:{source:controllerSource.value}}));
@@ -160,6 +162,7 @@ ojdAutoStart.addEventListener('change', () => send({controller:{autoStart:ojdAut
 for (const button of ojdButtons) button.addEventListener('click', () => send({controller:{action:button.dataset.ojd}}));
 document.getElementById('ojdDownload').addEventListener('click', () => send({controller:{download:true}}));
 document.getElementById('switch2SelfTest').addEventListener('click',()=>send({controller:{switch2SelfTest:true}}));
+document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

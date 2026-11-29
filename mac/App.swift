@@ -74,6 +74,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var nintendoOJDResult = "点击检查驱动状态。"
     private(set) var nintendoPhysicalButtons = Set<String>()
     private var steamCompatibleProcess: Process?
+    func runNintendoSwitch2TransportCheck() {
+        guard !nintendoOJDBusy else { return }
+        nintendoOJDBusy = true
+        nintendoOJDResult = "正在检查 USB / HID 注册表…"
+        settings.refreshController()
+        let source = nintendoInputPreference
+        let connected = nintendoConnected
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = NintendoSwitch2Transport.inspect() +
+                "\nKeyCat 输入源：\(source)，检查开始时有效输入：\(connected ? "有" : "无")"
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.nintendoOJDBusy = false
+                self.nintendoOJDResult = result
+                self.settings.refreshController()
+            }
+        }
+    }
     func runNintendoSwitch2SelfTest() {
         guard !nintendoOJDBusy else { return }
         nintendoOJDBusy = true
@@ -167,9 +185,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
     var nintendoInputPreference: String {
-        get { defaults.string(forKey:"nintendoInputPreference") == "ojd" ? "ojd" : "native" }
+        get {
+            let value = defaults.string(forKey:"nintendoInputPreference") ?? "native"
+            return ["native","ojd","passive"].contains(value) ? value : "native"
+        }
         set {
-            let value = newValue == "ojd" ? "ojd" : "native"
+            let value = ["native","ojd","passive"].contains(newValue) ? newValue : "native"
             guard value != nintendoInputPreference else { return }
             defaults.set(value,forKey:"nintendoInputPreference")
             nintendoController.stop()
@@ -403,7 +424,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             NSLog("KeyCat Nintendo: %@", message)
         }
         let useOJD = nintendoInputPreference == "ojd"
-        nintendoController.start(ojd:useOJD)
+        nintendoController.start(ojd:useOJD,passive:nintendoInputPreference == "passive")
         if useOJD && nintendoOJDAutoStart { runNintendoOJDAction(.start) }
     }
 
