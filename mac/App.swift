@@ -72,6 +72,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var nintendoLastGamePoll: TimeInterval = -100
     private(set) var nintendoOJDBusy = false
     private(set) var nintendoOJDResult = "点击检查驱动状态。"
+    private(set) var nintendoPhysicalButtons = Set<String>()
+    private var steamCompatibleProcess: Process?
+    var nintendoLetterLayout: Bool {
+        get { defaults.object(forKey:"nintendoLetterLayout") as? Bool ?? true }
+        set { defaults.set(newValue,forKey:"nintendoLetterLayout") }
+    }
+    var nintendoExtraMapping: [String:String] {
+        get { defaults.dictionary(forKey:"nintendoExtraMapping") as? [String:String] ?? [:] }
+        set { defaults.set(newValue,forKey:"nintendoExtraMapping") }
+    }
+    private var nintendoMappingID: UUID {
+        if let value = defaults.string(forKey:"nintendoMappingID"), let id = UUID(uuidString:value) { return id }
+        let id = UUID()
+        defaults.set(id.uuidString,forKey:"nintendoMappingID")
+        return id
+    }
+    private func steamAlreadyRunning() -> Bool {
+        if steamCompatibleProcess?.isRunning == true { return true }
+        return NSWorkspace.shared.runningApplications.contains { app in
+            app.bundleIdentifier == "com.valvesoftware.steam" || app.executableURL?.lastPathComponent == "steam_osx"
+        }
+    }
+    private func launchCompatibleSteam() -> String {
+        guard !steamAlreadyRunning() else { return "请先完全退出 Steam，再点兼容启动。" }
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steam_osx")
+        guard FileManager.default.isExecutableFile(atPath:path.path) else { return "未找到已验证的 Steam 客户端路径：\(path.path)" }
+        let process = Process()
+        process.executableURL = path
+        process.currentDirectoryURL = path.deletingLastPathComponent()
+        var env = ProcessInfo.processInfo.environment
+        env["SDL_JOYSTICK_HIDAPI"] = "0"
+        env["SDL_JOYSTICK_MFI"] = "1"
+        process.environment = env
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            steamCompatibleProcess = process
+            return "已发起 Steam 原生兼容启动（仅本次进程环境）。请在 Steam 测试输入。"
+        } catch { return "Steam 启动失败：\(error.localizedDescription)" }
+    }
     var nintendoOJDAutoStart: Bool {
         get { defaults.bool(forKey:"nintendoOJDAutoStart") }
         set {
@@ -83,16 +125,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func runNintendoOJDAction(_ action: NintendoOJDAction) {
         guard statusReports, !nintendoOJDBusy else { return }
+        if action == .steamNative && steamAlreadyRunning() {
+            nintendoOJDResult = "请先完全退出 Steam，再点兼容启动。"
+            settings.refreshController()
+            return
+        }
         if action == .stop { defaults.set(false,forKey:"nintendoOJDAutoStart") }
+        let mappingID = nintendoMappingID, letters = nintendoLetterLayout, extras = nintendoExtraMapping
         nintendoOJDBusy = true
         nintendoOJDResult = "正在执行 OJD " + action.rawValue + "…"
         settings.refreshController()
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-            let result = NintendoOJDService.execute(action)
+            let result = NintendoOJDService.execute(action,mappingID:mappingID,letters:letters,extras:extras)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.nintendoOJDBusy = false
-                self.nintendoOJDResult = result
+                self.nintendoOJDResult = result.text
+                if action == .steamNative && result.success {
+                    self.nintendoOJDResult += "\n\n" + self.launchCompatibleSteam()
+                }
                 self.settings.refreshController()
             }
         }
@@ -310,10 +361,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     let connected = kind == "connected"
                     if connected != self.nintendoConnected {
                         self.nintendoConnected = connected
-                        if !connected { self.nintendoAxes = [0, 0, 0, 0] }
+                        if !connected { self.nintendoAxes = [0, 0, 0, 0]; self.nintendoPhysicalButtons.removeAll() }
+                        self.settings.refreshPhysicalButtons()
                         NSLog("KeyCat Nintendo: %@", kind)
                         self.pollNintendoGameMode(force: true)
                     }
+                } else if kind == "snapshot", let buttons = event["buttons"] as? [String] {
+                    self.nintendoPhysicalButtons = Set(buttons)
+                    self.settings.refreshPhysicalButtons()
+                } else if kind == "button", let name = event["name"] as? String, let down = event["down"] as? Bool {
+                    if down { self.nintendoPhysicalButtons.insert(name) } else { self.nintendoPhysicalButtons.remove(name) }
+                    self.settings.refreshPhysicalButtons()
                 } else if kind == "sticks", let raw = event["raw"] as? [Int], raw.count == 4 {
                     self.nintendoAxes = raw
                 }

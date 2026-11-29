@@ -52,13 +52,24 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
             "autoStart":app.nintendoOJDAutoStart,
             "installed":NintendoOJDService.installed,
             "busy":app.nintendoOJDBusy,
-            "result":app.nintendoOJDResult
+            "result":app.nintendoOJDResult,
+            "letters":app.nintendoLetterLayout,
+            "extras":app.nintendoExtraMapping
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject:state),
               let json = String(data:bytes,encoding:.utf8) else { return }
         view.evaluateJavaScript("window.initControllerSettings?.(\(json))", completionHandler:nil)
+        refreshPhysicalButtons()
     }
 
+    func refreshPhysicalButtons() {
+        guard let app, let view, window?.isVisible == true else { return }
+        let state: [String:Any] = ["connected":app.nintendoConnected,
+            "buttons":app.privacy ? [] : app.nintendoPhysicalButtons.sorted(),"private":app.privacy]
+        guard let data = try? JSONSerialization.data(withJSONObject:state),
+              let json = String(data:data,encoding:.utf8) else { return }
+        view.evaluateJavaScript("window.showPhysicalButtons?.(\(json))",completionHandler:nil)
+    }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let app, let body = message.body as? [String: Any] else { return }
         if let controller = body["controller"] as? [String:Any] {
@@ -68,6 +79,13 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
                 app.nintendoInputPreference = source
             } else if let autoStart = controller["autoStart"] as? Bool {
                 app.nintendoOJDAutoStart = autoStart
+            } else if let letters = controller["letters"] as? Bool, !app.nintendoOJDBusy {
+                app.nintendoLetterLayout = letters
+            } else if let key = controller["extra"] as? String, NintendoOJDMapping.sources[key] != nil,
+                      let target = controller["target"] as? String, NintendoOJDMapping.valid(target), !app.nintendoOJDBusy {
+                var values = app.nintendoExtraMapping
+                values[key] = target
+                app.nintendoExtraMapping = values
             } else if let name = controller["action"] as? String, let action = NintendoOJDAction(rawValue:name) {
                 app.runNintendoOJDAction(action)
             } else if controller["download"] as? Bool == true {

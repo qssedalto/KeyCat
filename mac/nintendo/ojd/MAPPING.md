@@ -1,0 +1,9 @@
+# Steam native compatibility and physical mappings
+
+On the user's Mac, the SDLCompatible device enumerated but no input was usable. Safari received A and stick motion from GameControllerCompatible, and Steam enumerated 045E:0B13 when launched with SDL_JOYSTICK_HIDAPI=0 and SDL_JOYSTICK_MFI=1. The new launcher configures that profile and runs the verified installed client path with those variables for that process only. It refuses to launch over a running Steam instance. It does not terminate Steam or alter its files. Hardware compatibility still needs testing.
+
+OJD source reports C, GL, GR as Auxiliary1, LeftPaddle1, RightPaddle1; default virtual output has no independent slots. KeyCat builds a separate per-install UUID profile (global for 057E:2069) using OJD's alpha.2 profile JSON schema. It validates the entire document before importing and activates it only on explicit Apply. Default draft is Nintendo letters, all extra controls unchanged. Hold bindings and passthrough preserve unmapped controls. The settings are drafts until Apply. Applying can replace the active global profile; it never deletes another profile. Deactivate disables only the KeyCat profile; previous custom activation must be restored in OJD if desired. App-specific overrides may still win. Keyboard/mouse destinations need appropriate OJD permissions. Guide and Capture delivery remain platform-dependent. Do not expect independent Xbox paddle slots.
+
+Live 21-button view uses physical snapshots and edges; no game-output feedback or new database records. Privacy mode hides physical button names in the live view. No changes to the signed OJD app, HID authorization, native USB reader, or release branches.
+
+Reference: https://github.com/OpenJoystickDriver/OpenJoystickDriver/blob/93d79f3973f0/Resources/Schemas/profile.schema.json
