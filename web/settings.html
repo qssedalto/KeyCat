@@ -62,6 +62,17 @@
     <div class="hint" id="keyboardStatus"></div>
   </div>
   <div class="row">
+    <div>OJD 原生手柄 / 震动增强（实验）</div>
+    <div class="hint">使用已安装的官方签名 OJD；不修改驱动。原生观察不改变游戏输入与震动。增强模式要求原有虚拟设备确实已停用，否则拒绝创建第二个控制器。正常启动 Steam，关闭该游戏 Steam Input 与键盘兼容。</div>
+    <div class="head" style="margin-top:8px"><label for="ojdGain">震动增益</label><span class="value" id="ojdGainValue"></span></div>
+    <input type="range" id="ojdGain" min="100" max="300" step="10">
+    <div class="head"><label for="ojdFloor">非零最低强度</label><span class="value" id="ojdFloorValue"></span></div>
+    <input type="range" id="ojdFloor" min="0" max="30" step="1">
+    <div class="hint">仅增强 feed 收到的真实游戏震动，零保持零；参数在下次启动增强时生效。增强沿用 AB/XY 互换设置。</div>
+    <div class="controllerButtons"><button id="ojdObserve">OJD 原生观察</button><button id="ojdEnhance">尝试震动增强</button><button id="ojdStop">停止桥接</button></div>
+    <div class="hint" id="ojdModeStatus"></div>
+  </div>
+  <div class="row">
     <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
     <div id="physicalButtons" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
   </div>
@@ -106,6 +117,11 @@ window.showPhysicalButtons = state => {
 };
 window.initControllerSettings = state => {
   document.getElementById('controllerResult').textContent=state.result;
+  const running=state.ojdMode!=='off';
+  for (const id of ['ojdObserve','ojdEnhance','ojdGain','ojdFloor']) document.getElementById(id).disabled=running;
+  document.getElementById('ojdStop').disabled=!running;
+  for (const key of ['ojdGain','ojdFloor']) {document.getElementById(key).value=state[key];document.getElementById(key+'Value').textContent=state[key]+'%';}
+  document.getElementById('ojdModeStatus').textContent=state.ojdMode==='enhance'?'增强实验进行中':state.ojdMode==='observe'?'OJD 原生观察中':'桥接未运行';
   document.getElementById('keyboardCompatibility').checked=state.keyboardCompatibility;
   document.getElementById('keyboardSwapAB').checked=state.keyboardSwapAB;
   document.getElementById('keyboardSwapXY').checked=state.keyboardSwapXY;
@@ -120,6 +136,12 @@ document.getElementById('keyboardCompatibility').addEventListener('change',e=>se
 document.getElementById('keyboardPermission').addEventListener('click',()=>send({controller:{keyboardPermission:true}}));
 document.getElementById('keyboardSwapAB').addEventListener('change',e=>send({controller:{keyboardSwapAB:e.target.checked}}));
 document.getElementById('keyboardSwapXY').addEventListener('change',e=>send({controller:{keyboardSwapXY:e.target.checked}}));
+for (const [id,mode] of [['ojdObserve','observe'],['ojdEnhance','enhance'],['ojdStop','off']]) document.getElementById(id).addEventListener('click',()=>send({controller:{ojdMode:mode}}));
+for (const key of ['ojdGain','ojdFloor']) {
+  const el=document.getElementById(key);
+  el.addEventListener('input',()=>document.getElementById(key+'Value').textContent=el.value+'%');
+  el.addEventListener('change',()=>send({controller:{[key]:Number(el.value)}}));
+}
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

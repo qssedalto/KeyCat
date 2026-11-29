@@ -32,7 +32,7 @@ restore() { echo "$ORIGINAL" | tr '\n' '\0' | xargs -0 security list-keychains -
 trap restore EXIT
 echo "$ORIGINAL" | tr '\n' '\0' | xargs -0 security list-keychains -d user -s "$KC"
 # Sign nested executables with the same persistent local identity before sealing the app.
-for helper in NintendoHIDStream NintendoUSBInterface1; do
+for helper in NintendoHIDStream NintendoUSBInterface1 NintendoOJDBridge; do
     if [ -f "$APP/Contents/MacOS/$helper" ]; then
         codesign --force --sign "$HASH" --keychain "$KC" --identifier "com.local.keycat.$helper" "$APP/Contents/MacOS/$helper"
     fi

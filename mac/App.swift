@@ -66,6 +66,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var feedbackOverlay = KeyCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
     private let nintendoController = NintendoControllerManager()
+    private let nintendoOJD = NintendoOJDSession()
+    private var nintendoOJDSelected = false
+    var nintendoOJDMode: String { nintendoOJD.mode ?? "off" }
+    var nintendoOJDGain: Int {
+        get { defaults.object(forKey:"nintendoOJDGain") == nil ? 200 : max(100,min(300,defaults.integer(forKey:"nintendoOJDGain"))) }
+        set { defaults.set(max(100,min(300,newValue)),forKey:"nintendoOJDGain") }
+    }
+    var nintendoOJDFloor: Int {
+        get { defaults.object(forKey:"nintendoOJDFloor") == nil ? 15 : max(0,min(30,defaults.integer(forKey:"nintendoOJDFloor"))) }
+        set { defaults.set(max(0,min(30,newValue)),forKey:"nintendoOJDFloor") }
+    }
+    func startNintendoOJD(_ mode:String) {
+        guard statusReports,!nintendoOJD.active,["observe","enhance"].contains(mode) else{return}
+        nintendoController.stop()
+        nintendoGameKeyboard.releaseAll()
+        nintendoOJDSelected=true
+        configureNintendoCallbacks()
+        nintendoOJD.onEvent={[weak self] event in
+            guard let self else{return}
+            self.nintendoController.onEvent?(event)
+            if event["kind"] as? String=="button",event["down"] as? Bool==true,let name=event["name"] as? String {
+                self.nintendoController.onButtonDown?(name)
+            }
+        }
+        nintendoOJD.onStatus={[weak self] message in
+            guard let self else{return}
+            self.nintendoResult=message;self.settings.refreshController()
+            NSLog("KeyCat OJD: %@",message)
+        }
+        nintendoOJD.onEnd={[weak self] in self?.settings.refreshController()}
+        nintendoResult="正在连接已安装的 OJD 签名服务…"
+        nintendoOJD.start(mode:mode,gain:nintendoOJDGain,floor:nintendoOJDFloor,swapAB:nintendoKeyboardSwapAB,swapXY:nintendoKeyboardSwapXY)
+        settings.refreshController()
+    }
+    func stopNintendoOJD() {
+        nintendoOJD.stop()
+        nintendoResult="已请求停止桥接；不会停止 OJD 服务。若要恢复直连，请先退出 OJD 服务，再点击重新连接手柄。"
+        settings.refreshController()
+    }
     private(set) var nintendoConnected = false
     private(set) var nintendoAxes = [0, 0, 0, 0]
     private var nintendoGaming = false
@@ -106,7 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.refreshController()
     }
     private func updateNintendoKeyboard() {
-        nintendoGameKeyboard.update(enabled:statusReports && nintendoKeyboardCompatibility && !privacy,
+        nintendoGameKeyboard.update(enabled:statusReports && nintendoKeyboardCompatibility && !privacy && !nintendoOJDSelected,
             connected:nintendoConnected,buttons:nintendoPhysicalButtons,axes:nintendoKeyboardAxes,
             swapAB:nintendoKeyboardSwapAB,swapXY:nintendoKeyboardSwapXY)
     }
@@ -119,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     func launchNintendoDirectSteam() {
         guard !nintendoDiagnosticBusy else { return }
+        guard !nintendoOJDSelected else { nintendoResult="OJD 模式应正常启动 Steam；退出 OJD 并重新连接直连后才使用此按钮。";settings.refreshController();return }
         guard !steamAlreadyRunning() else {
             nintendoResult = "Steam 已在运行。请先完全退出 Steam，再启动（完整 21 键映射需要启动时加载）。"
             settings.refreshController()
@@ -145,7 +185,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.refreshController()
     }
     func reconnectNintendoInput() {
-        guard statusReports, !nintendoDiagnosticBusy else { return }
+        guard statusReports, !nintendoDiagnosticBusy, !nintendoOJD.active else { return }
+        nintendoOJDSelected=false
         nintendoController.stop()
         startNintendoController()
         nintendoResult = "已请求重新连接共享 HID 观察器。缺少有效报告时将尝试受保护的 USB 初始化（含 Steam 运行期间）；不抢占独占接口。"
@@ -362,6 +403,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startNintendoController() {
+        configureNintendoCallbacks()
+        nintendoController.start()
+    }
+    private func configureNintendoCallbacks() {
         nintendoController.onEvent = { [weak self] event in
             guard let self else { return }
             guard let data = try? JSONSerialization.data(withJSONObject: event),
@@ -400,10 +445,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nintendoController.onDiagnostic = { message in
             NSLog("KeyCat Nintendo: %@", message)
         }
-        nintendoController.start()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        nintendoOJD.stop()
         nintendoGameKeyboard.releaseAll()
         nintendoController.stop()
         feedbackOverlay.reset()
@@ -445,7 +490,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
         if statusReports {
-            nintendoController.sendSnapshot()
+            if nintendoOJDSelected {
+                nintendoController.onEvent?(["kind":nintendoConnected ? "connected":"disconnected"])
+                if nintendoConnected {
+                    nintendoController.onEvent?(["kind":"snapshot","buttons":nintendoPhysicalButtons.sorted()])
+                    nintendoController.onEvent?(["kind":"sticks","raw":nintendoAxes,"axes":nintendoKeyboardAxes])
+                }
+            } else { nintendoController.sendSnapshot() }
             sendNintendoPose()
             pollNintendoGameMode(force: true)
         }

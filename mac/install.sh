@@ -55,7 +55,7 @@ if otool -L "$BUILT/Contents/MacOS/KeyCat" | sed -n '/^[[:space:]]/p' | awk '{pr
     echo "An external dynamic library dependency was found" >&2
     exit 1
 fi
-for helper in NintendoHIDStream NintendoUSBInterface1; do
+for helper in NintendoHIDStream NintendoUSBInterface1 NintendoOJDBridge; do
     [ -x "$BUILT/Contents/MacOS/$helper" ]
     for arch in arm64 x86_64; do
         lipo -archs "$BUILT/Contents/MacOS/$helper" | grep -qw "$arch"
