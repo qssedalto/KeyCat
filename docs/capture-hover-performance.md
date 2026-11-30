@@ -1,0 +1,5 @@
+# Screenshot pre-selection latency
+
+The standard 1x hover path uses NSCursor.crosshair, sampled display-link updates of two pre-rendered thin guide layers, and no per-mouse-event Core Animation transactions. The full-resolution capture remains unchanged; precise keyboard/Command and zoom modes keep the virtual pixel pointer. Mouse down and Return sample the current coordinate synchronously before anchoring. Display links are invalidated on all selector exits. Background window/AX polling and cosmetic mouse feedback are deferred only during capture; input statistics and distance accumulation remain enabled according to their existing policies.
+
+Manual validation on macOS 26+: test ordinary hover on each display, fast mouse and trackpad motion, Command fine mode, WASD, zoom, Option magnifier, click/drag release, Return/Return, Escape, display disconnect and permission cancellation. Compare visible pointer lag and selection coordinates. No local macOS profiling was available during source changes.

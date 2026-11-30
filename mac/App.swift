@@ -362,9 +362,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
-        systemStateMonitor.poll()
-        systemStateMonitor.pollMusicPlayback()
-        pollMusicPresentation()
         physicalMotion.setRecording(statusReports && !privacy && DeskCatFeatures.enabled(.pointerDistance))
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()
@@ -372,6 +369,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pendingDelta = .zero
         // Keep statistics and controller routing alive, defer cosmetic polling during capture.
         guard !screenshots.isCapturing else { return }
+        systemStateMonitor.poll()
+        systemStateMonitor.pollMusicPlayback()
+        pollMusicPresentation()
         adjustmentMonitor.poll()
         systemStateMonitor.pollSpotlightFast()
         feedbackOverlay.tick()
@@ -1269,6 +1269,7 @@ extension AppDelegate {
 extension AppDelegate {
     func showMouseInput(_ kind: String, _ label: String) {
         statisticsPopup(kind)
+        guard !screenshots.isCapturing else { return }
         guard kind.hasPrefix("Pad") ? DeskCatFeatures.enabled(.trackpad) : DeskCatFeatures.enabled(.mouseAdvanced) else { return }
         selectPointer(kind.hasPrefix("Pad") ? "trackpad" : "mouse")
         let now = ProcessInfo.processInfo.systemUptime
@@ -1438,6 +1439,7 @@ extension AppDelegate {
 // Magic Trackpad + MX Master 3S device routing.
 extension AppDelegate {
     func selectPointer(_ source: String) {
+        guard !screenshots.isCapturing else { return }
         guard source != "trackpad" || DeskCatFeatures.enabled(.trackpad) else { return }
         guard source != pointerDevice else { return }
         pointerDevice = source

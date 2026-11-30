@@ -577,7 +577,7 @@ final class DeskCatAppActivityMonitor {
 
     private func fastClosureTick() {
 
-        guard DeskCatFeatures.enabled(.windowActivity) else { return }
+        guard app?.screenshots.isCapturing != true, DeskCatFeatures.enabled(.windowActivity) else { return }
         pollRectangleActivity()
 
         checkFocusedLayout()
@@ -609,6 +609,7 @@ final class DeskCatAppActivityMonitor {
     }
 
     private func maintainWindowMonitors() {
+        guard app?.screenshots.isCapturing != true else { return }
         guard DeskCatFeatures.enabled(.windowActivity) else { resetWindowMonitors(); return }
 
         checkFocusedLayout(force: true)
@@ -1423,7 +1424,7 @@ final class DeskCatAppActivityMonitor {
 
         // Only inspect the foreground app.
         // Do not scan all installed applications.
-        if DeskCatFeatures.enabled(.windowActivity), idle < idleThreshold {
+        if app?.screenshots.isCapturing != true, DeskCatFeatures.enabled(.windowActivity), idle < idleThreshold {
 
             let monitor = windowMonitor(
                 for: running

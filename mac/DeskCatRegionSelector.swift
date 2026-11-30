@@ -10,7 +10,6 @@ final class DeskCatRegionSelector {
     private var completion: ((CGImage?) -> Void)?
     private var screenObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var cursorHidden = false
 
     init(frames: [DeskCatFrozenScreen], completion: @escaping (CGImage?) -> Void) {
         self.frames = frames
@@ -59,10 +58,11 @@ final class DeskCatRegionSelector {
             panels.append(panel)
         }
         guard !panels.isEmpty else { cancel(); return }
-        NSCursor.hide()
-        cursorHidden = true
         // All snapshots have been captured before any overlay becomes visible.
-        for panel in panels { panel.orderFrontRegardless() }
+        for panel in panels {
+            panel.orderFrontRegardless()
+            (panel.initialFirstResponder as? DeskCatSelectionView)?.startHoverDisplayLink()
+        }
         let pointer = NSEvent.mouseLocation
         let active = panels.first { $0.frame.contains(pointer) } ?? panels[0]
         active.makeKeyAndOrderFront(nil)
@@ -93,14 +93,11 @@ final class DeskCatRegionSelector {
         for token in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         workspaceObservers.removeAll()
         for panel in panels {
+            (panel.initialFirstResponder as? DeskCatSelectionView)?.stopHoverDisplayLink()
             panel.orderOut(nil); panel.close()
         }
         panels.removeAll()
-        if cursorHidden {
-            NSCursor.arrow.set()
-            NSCursor.unhide()
-            cursorHidden = false
-        }
+        NSCursor.arrow.set()
         done(image)
     }
 }
@@ -115,8 +112,12 @@ private final class DeskCatSelectionPanel: NSPanel {
 private final class DeskCatSelectionView: NSView {
     private let frozen: DeskCatFrozenScreen
     private let imageLayer = CALayer()
-    private let horizontalGuides = [CAShapeLayer(), CAShapeLayer()]
-    private let verticalGuides = [CAShapeLayer(), CAShapeLayer()]
+    // Thin, pre-rendered bitmaps. Never rasterize a display-wide dashed path on mouse movement.
+    private let horizontalGuide = CALayer()
+    private let verticalGuide = CALayer()
+    private var hoverLink: CADisplayLink?
+    private var virtualPointer = false
+    private var lastCursorMode: Bool?
     private let crosshair = CALayer()
     private let darkBorder = CALayer()
     private let lightBorder = CALayer()
@@ -132,6 +133,8 @@ private final class DeskCatSelectionView: NSView {
     private var lastPoint: CGPoint?
     private var lastGuidesVisible = false
     private var lastMagnifierPoint: CGPoint?
+    private var precisionEnabled = true
+    private var magnifierEnabled = true
     private var magnifierGridSize = CGSize.zero
     private let backingScale: CGFloat
     private static let invisibleCursor = NSCursor(
@@ -162,6 +165,74 @@ private final class DeskCatSelectionView: NSView {
     override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
 
+    // Ordinary unzoomed hover uses the real system cursor. Precise offsets,
+    // zoom and selection dragging keep the independent pixel-space pointer.
+    private var nativeHover: Bool {
+        anchor == nil && zoom == 1 && !virtualPointer &&
+            !(precisionEnabled && modifiers.contains(.command))
+    }
+
+    func startHoverDisplayLink() {
+        guard hoverLink == nil, let window else { return }
+        let link = window.displayLink(target: self, selector: #selector(hoverFrame(_:)))
+        link.add(to: .main, forMode: .common)
+        hoverLink = link
+    }
+
+    func stopHoverDisplayLink() {
+        hoverLink?.invalidate()
+        hoverLink = nil
+    }
+
+    @objc private func hoverFrame(_ link: CADisplayLink) {
+        guard nativeHover, let window, window.isVisible, pointer != nil else { return }
+        let screen = NSEvent.mouseLocation
+        guard window.frame.contains(screen) else { return }
+        let physical = convert(window.convertPoint(fromScreen: screen), from: nil)
+        guard physical != lastPhysical else { return }
+        lastPhysical = physical
+        pointer = source(physical)
+        refreshSelectionLayers()
+    }
+
+    private func updateCursorMode() {
+        let native = nativeHover
+        guard lastCursorMode != native else { return }
+        lastCursorMode = native
+        window?.invalidateCursorRects(for: self)
+        if let window, window.frame.contains(NSEvent.mouseLocation) {
+            (native ? NSCursor.crosshair : Self.invisibleCursor).set()
+        }
+    }
+
+    // Allocate O(display width + display height) pixels, once per geometry.
+    private func guideImage(length: CGFloat, horizontal: Bool) -> CGImage? {
+        let extent = max(1, Int((length * backingScale).rounded(.up)))
+        let thickness = max(1, Int(backingScale.rounded()))
+        let width = horizontal ? extent : thickness
+        let height = horizontal ? thickness : extent
+        guard let ctx = CGContext(data: nil, width: width, height: height,
+                                  bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setShouldAntialias(false)
+        let dash = max(1, Int((2 * backingScale).rounded()))
+        let period = max(dash + 1, Int((6 * backingScale).rounded()))
+        for offset in stride(from: 0, to: extent, by: period) {
+            for (phase, white) in [(0, true), (period / 2, false)] {
+                let start = offset + phase
+                guard start < extent else { continue }
+                let span = min(dash, extent - start)
+                ctx.setFillColor(gray: white ? 1 : 0, alpha: white ? 0.65 : 0.45)
+                let rect = horizontal
+                    ? CGRect(x: CGFloat(start), y: 0, width: CGFloat(span), height: CGFloat(thickness))
+                    : CGRect(x: 0, y: CGFloat(start), width: CGFloat(thickness), height: CGFloat(span))
+                ctx.fill(rect)
+            }
+        }
+        return ctx.makeImage()
+    }
+
     func installBackground(in host: NSView) {
         guard let backing = host.layer else { return }
         backing.masksToBounds = true
@@ -185,17 +256,13 @@ private final class DeskCatSelectionView: NSView {
         darkBorder.borderWidth = 1 / backingScale
         lightBorder.borderColor = NSColor.white.withAlphaComponent(0.85).cgColor
         lightBorder.borderWidth = 1 / backingScale
-        for pair in [horizontalGuides, verticalGuides] {
-            for (i, guide) in pair.enumerated() {
-                guide.anchorPoint = .zero
-                guide.fillColor = nil
-                guide.strokeColor = (i == 0 ? NSColor.white.withAlphaComponent(0.65)
-                                            : NSColor.black.withAlphaComponent(0.45)).cgColor
-                guide.lineWidth = 1
-                guide.lineDashPattern = [2, 4]
-                guide.lineDashPhase = i == 0 ? 0 : 3
-                guide.lineCap = .butt
-            }
+        precisionEnabled = DeskCatFeatures.enabled(.capturePrecision)
+        magnifierEnabled = DeskCatFeatures.enabled(.captureMagnifier)
+        for guide in [horizontalGuide, verticalGuide] {
+            guide.anchorPoint = .zero
+            guide.contentsGravity = .resize
+            guide.minificationFilter = .nearest
+            guide.magnificationFilter = .nearest
         }
         crosshair.bounds = CGRect(x: 0, y: 0, width: 21, height: 21)
         let bars = [CGRect(x: 0, y: 10, width: 21, height: 1),
@@ -212,9 +279,8 @@ private final class DeskCatSelectionView: NSView {
             bar.backgroundColor = NSColor.black.cgColor
             crosshair.addSublayer(bar)
         }
-        let overlays: [CALayer] = [dimLayer, darkBorder, lightBorder] +
-            horizontalGuides.map { $0 as CALayer } + verticalGuides.map { $0 as CALayer } +
-            [crosshair, magnifierLayer]
+        let overlays: [CALayer] = [dimLayer, darkBorder, lightBorder,
+                                    horizontalGuide, verticalGuide, crosshair, magnifierLayer]
         for sub in overlays {
             sub.contentsScale = backingScale
             sub.isHidden = true
@@ -253,20 +319,10 @@ private final class DeskCatSelectionView: NSView {
         CATransaction.setDisableActions(true)
         if guideBounds != bounds {
             guideBounds = bounds
-            let h = CGMutablePath()
-            h.move(to: CGPoint(x: 0, y: 1))
-            h.addLine(to: CGPoint(x: bounds.width, y: 1))
-            let v = CGMutablePath()
-            v.move(to: CGPoint(x: 1, y: 0))
-            v.addLine(to: CGPoint(x: 1, y: bounds.height))
-            for guide in horizontalGuides {
-                guide.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: 2)
-                guide.path = h
-            }
-            for guide in verticalGuides {
-                guide.bounds = CGRect(x: 0, y: 0, width: 2, height: bounds.height)
-                guide.path = v
-            }
+            horizontalGuide.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
+            verticalGuide.bounds = CGRect(x: 0, y: 0, width: 1, height: bounds.height)
+            horizontalGuide.contents = guideImage(length: bounds.width, horizontal: true)
+            verticalGuide.contents = guideImage(length: bounds.height, horizontal: false)
             dimLayer.frame = bounds
             lastSelectionRect = .null
             lastPoint = nil
@@ -296,7 +352,7 @@ private final class DeskCatSelectionView: NSView {
         }
         let guidesVisible = pointer != nil && anchor == nil
         if guidesVisible != lastGuidesVisible {
-            for guide in horizontalGuides + verticalGuides { guide.isHidden = !guidesVisible }
+            for guide in [horizontalGuide, verticalGuide] { guide.isHidden = !guidesVisible }
             lastGuidesVisible = guidesVisible
         }
         if let p = pointer {
@@ -305,16 +361,16 @@ private final class DeskCatSelectionView: NSView {
                                 y: (raw.y * backingScale).rounded() / backingScale)
             if point != lastPoint {
                 lastPoint = point
-                for guide in horizontalGuides {
-                    guide.position = CGPoint(x: bounds.minX, y: point.y - 1)
+                if guidesVisible {
+                    horizontalGuide.position = CGPoint(x: bounds.minX, y: point.y - 0.5)
+                    verticalGuide.position = CGPoint(x: point.x - 0.5, y: bounds.minY)
                 }
-                for guide in verticalGuides {
-                    guide.position = CGPoint(x: point.x - 1, y: bounds.minY)
-                }
-                crosshair.position = point
-                crosshair.isHidden = false
+                if !nativeHover { crosshair.position = point }
             }
-            if DeskCatFeatures.enabled(.captureMagnifier) && modifiers.contains(.option) { updateMagnifier(at: p, near: raw) }
+            // Update visibility independently of position when modes change.
+            crosshair.isHidden = nativeHover
+            if !nativeHover { crosshair.position = point }
+            if magnifierEnabled && modifiers.contains(.option) { updateMagnifier(at: p, near: raw) }
             else { hideMagnifier() }
         } else {
             crosshair.isHidden = true
@@ -346,7 +402,7 @@ private final class DeskCatSelectionView: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        addCursorRect(bounds, cursor: Self.invisibleCursor)
+        addCursorRect(bounds, cursor: nativeHover ? .crosshair : Self.invisibleCursor)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -385,9 +441,9 @@ private final class DeskCatSelectionView: NSView {
     func enter(at point: CGPoint) {
         modifiers = NSEvent.modifierFlags
         lastPhysical = point
-        if anchor == nil { pointer = source(point) }
+        if anchor == nil { virtualPointer = false; pointer = source(point) }
+        updateCursorMode()
         requestSelectionRefresh()
-        Self.invisibleCursor.set()
     }
 
     private func updateSelection() {
@@ -411,6 +467,8 @@ private final class DeskCatSelectionView: NSView {
 
     private func move(by delta: CGPoint, translateSelection: Bool = false) {
         guard let p = pointer else { return }
+        virtualPointer = true
+        updateCursorMode()
         if translateSelection, let a = anchor, let rect = selection {
             let full = frozen.pixelBounds
             let dx = min(max(delta.x.rounded(), -rect.minX), full.maxX - rect.maxX)
@@ -435,12 +493,19 @@ private final class DeskCatSelectionView: NSView {
         let previousModifiers = modifiers
         modifiers = event.modifierFlags
         let physical: CGPoint
-        if latest, let window, !modifiers.contains(.command), zoom == 1 {
+        if latest, let window, nativeHover {
             let location = NSEvent.mouseLocation
             guard window.frame.contains(location) else { return }
             physical = convert(window.convertPoint(fromScreen: location), from: nil)
         } else {
             physical = convert(event.locationInWindow, from: nil)
+        }
+        if nativeHover {
+            lastPhysical = physical
+            pointer = source(physical)
+            updateCursorMode()
+            requestSelectionRefresh()
+            return
         }
         if physical == lastPhysical, pointer != nil, previousModifiers == modifiers { return }
         guard let previous = lastPhysical, pointer != nil else {
@@ -456,13 +521,13 @@ private final class DeskCatSelectionView: NSView {
             wasAligned = abs(old.x - previous.x) <= 0.05 && abs(old.y - previous.y) <= 0.05
         } else { wasAligned = true }
         lastPhysical = physical
-        if zoom == 1, wasAligned, !modifiers.contains(.command), !(spaceHeld && anchor != nil) {
+        if zoom == 1, wasAligned, !(precisionEnabled && modifiers.contains(.command)), !(spaceHeld && anchor != nil) {
             pointer = source(physical)
             updateSelection()
             requestSelectionRefresh()
             return
         }
-        let sensitivity: CGFloat = DeskCatFeatures.enabled(.capturePrecision) && modifiers.contains(.command) ? 0.2 : 1
+        let sensitivity: CGFloat = precisionEnabled && modifiers.contains(.command) ? 0.2 : 1
         move(by: CGPoint(x: (physical.x - previous.x) * px * sensitivity,
                          y: (physical.y - previous.y) * py * sensitivity),
              translateSelection: spaceHeld && anchor != nil)
@@ -474,8 +539,14 @@ private final class DeskCatSelectionView: NSView {
         window?.makeFirstResponder(self)
         enter(at: convert(event.locationInWindow, from: nil))
     }
-    override func cursorUpdate(with event: NSEvent) { Self.invisibleCursor.set() }
-    override func mouseMoved(with event: NSEvent) { updateMouse(event, latest: true) }
+    override func cursorUpdate(with event: NSEvent) { (nativeHover ? NSCursor.crosshair : Self.invisibleCursor).set() }
+    override func mouseMoved(with event: NSEvent) {
+        modifiers = event.modifierFlags
+        // High-rate hardware reports do not submit individual CA transactions.
+        // The display link samples the newest position once per display frame.
+        if nativeHover, hoverLink != nil, pointer != nil { return }
+        updateMouse(event, latest: true)
+    }
     override func mouseExited(with event: NSEvent) {
         if anchor == nil { pointer = nil; lastPhysical = nil; requestSelectionRefresh() }
     }
@@ -483,9 +554,9 @@ private final class DeskCatSelectionView: NSView {
         window?.makeKey()
         window?.makeFirstResponder(self)
         updateMouse(event)
-        Self.invisibleCursor.set()
         guard let p = pointer else { return }
         if anchor == nil { anchor = snap(p); selection = nil }
+        updateCursorMode()
         mouseSelecting = true
         requestSelectionRefresh()
     }
@@ -504,7 +575,17 @@ private final class DeskCatSelectionView: NSView {
     }
 
     override func flagsChanged(with event: NSEvent) {
+        let wasNative = nativeHover
+        if wasNative, let window {
+            let screen = NSEvent.mouseLocation
+            if window.frame.contains(screen) {
+                let physical = convert(window.convertPoint(fromScreen: screen), from: nil)
+                lastPhysical = physical; pointer = source(physical)
+            }
+        }
         modifiers = event.modifierFlags
+        if wasNative && precisionEnabled && modifiers.contains(.command) { virtualPointer = true }
+        updateCursorMode()
         if !spaceHeld { updateSelection() }
         requestSelectionRefresh()
     }
@@ -513,7 +594,11 @@ private final class DeskCatSelectionView: NSView {
         switch event.keyCode {
         case 53: cancel?()
         case 36, 76:
-            if anchor == nil, let pointer { anchor = snap(pointer); updateSelection(); requestSelectionRefresh() }
+            if nativeHover, let window {
+                let physical = convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+                lastPhysical = physical; pointer = source(physical)
+            }
+            if anchor == nil, let pointer { anchor = snap(pointer); updateCursorMode(); updateSelection(); requestSelectionRefresh() }
             else { confirm() }
         case 49 where DeskCatFeatures.enabled(.capturePrecision): spaceHeld = true
         case 0, 123: if DeskCatFeatures.enabled(.capturePrecision) { move(by: CGPoint(x: -1, y: 0), translateSelection: spaceHeld) }
@@ -551,6 +636,8 @@ private final class DeskCatSelectionView: NSView {
         let relativeX = (p.x - viewport.minX) / viewport.width
         let relativeY = (p.y - viewport.minY) / viewport.height
         zoom = next
+        if zoom > 1 { virtualPointer = true }
+        updateCursorMode()
         let full = frozen.pixelBounds
         viewport.size = CGSize(width: full.width / zoom, height: full.height / zoom)
         viewport.origin = CGPoint(x: p.x - relativeX * viewport.width,
