@@ -261,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
+        cat.js("cat.musicPlaying(\(systemStateMonitor.musicPlaying))")
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())
@@ -347,6 +348,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
+        systemStateMonitor.pollMusicPlayback()
         physicalMotion.setRecording(statusReports && !privacy)
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()
