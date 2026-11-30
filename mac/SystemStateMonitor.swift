@@ -29,6 +29,11 @@ final class DeskCatSystemStateMonitor {
     private var activeSession = true
     private var snapshot: [UInt32: Window] = [:]
     private var snapshotAt: TimeInterval = -100
+    private var windowAppsAt: TimeInterval = -100
+    private var windowApps = Set<pid_t>()
+    private var windowQueryInFlight = false
+    private var windowQueryEpoch = 0
+    private let windowQueryQueue = DispatchQueue(label: "DeskCat.window-snapshot", qos: .utility)
     private var hiddenWindows: [UInt32: Window] = [:]
     private var desktopPending: DesktopPending?
     private var desktopClickUntil: TimeInterval = 0
@@ -117,6 +122,14 @@ final class DeskCatSystemStateMonitor {
             })
         }
         let ws = NSWorkspace.shared.notificationCenter
+        // App roster changes invalidate the cached LaunchServices properties.
+        for name in [NSWorkspace.didLaunchApplicationNotification, NSWorkspace.didTerminateApplicationNotification,
+                     NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+                     NSWorkspace.didActivateApplicationNotification] {
+            workspaceTokens.append(ws.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.windowAppsAt = -100; self?.windowQueryEpoch += 1 }
+            })
+        }
         for name in [NSWorkspace.activeSpaceDidChangeNotification, NSWorkspace.willSleepNotification,
                      NSWorkspace.didWakeNotification, NSWorkspace.sessionDidResignActiveNotification,
                      NSWorkspace.sessionDidBecomeActiveNotification] {
@@ -145,6 +158,7 @@ final class DeskCatSystemStateMonitor {
     }
     private func reset() {
         snapshot.removeAll(); snapshotAt = -100
+        windowApps.removeAll(); windowAppsAt = -100; windowQueryEpoch += 1
         hiddenWindows.removeAll(); desktopPending = nil; desktopClickUntil = 0
         focusKnown = false; focus = nil; focusRequestedUntil = 0
         focusSignal = nil; focusSignalAt = -100; focusSignalApplied = false
@@ -339,18 +353,44 @@ final class DeskCatSystemStateMonitor {
         }
     }
 
-    private func windows() -> [UInt32: Window]? {
-        guard let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
-              let primary = NSScreen.screens.first else { return nil }
+    private func refreshWindows(at t: TimeInterval) {
+        guard !windowQueryInFlight, let primary = NSScreen.screens.first else { return }
         let screens = NSScreen.screens.map { screen in
             CGRect(x: screen.frame.minX, y: primary.frame.maxY - screen.frame.maxY, width: screen.frame.width, height: screen.frame.height)
         }
-        let apps = Dictionary(uniqueKeysWithValues: NSWorkspace.shared.runningApplications.filter {
-            $0.activationPolicy == .regular && !$0.isHidden && $0.processIdentifier != ProcessInfo.processInfo.processIdentifier
-        }.map { ($0.processIdentifier, $0) })
+        // Only AppKit roster access stays on the main actor. Do not query each
+        // running application's LaunchServices properties every snapshot.
+        if t - windowAppsAt >= 2 {
+            let ownPID = ProcessInfo.processInfo.processIdentifier
+            windowApps = Set(NSWorkspace.shared.runningApplications.compactMap { running in
+                let pid = running.processIdentifier
+                return pid != ownPID && running.activationPolicy == .regular && !running.isHidden ? pid : nil
+            })
+            windowAppsAt = t
+        }
+        let apps = windowApps
+        let epoch = windowQueryEpoch
+        windowQueryInFlight = true
+        windowQueryQueue.async { [weak self] in
+            let current = Self.windows(apps: apps, screens: screens)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.windowQueryInFlight = false
+                guard self.enabled, self.app?.screenshots.isCapturing != true,
+                      self.windowQueryEpoch == epoch, self.now - t < 0.8,
+                      let current else { return }
+                self.checkDesktop(current)
+                self.snapshot = current
+                self.snapshotAt = t
+            }
+        }
+    }
+    // Only value snapshots cross the queue boundary; never access AppKit here.
+    private nonisolated static func windows(apps: Set<pid_t>, screens: [CGRect]) -> [UInt32: Window]? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         var result: [UInt32: Window] = [:]
         for row in rows {
-            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, apps[pid] != nil,
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, apps.contains(pid),
                   let id = (row[kCGWindowNumber as String] as? NSNumber)?.uint32Value,
                   (row[kCGWindowLayer as String] as? NSNumber)?.intValue == 0,
                   let b = row[kCGWindowBounds as String] as? [String: Any],
@@ -430,14 +470,13 @@ final class DeskCatSystemStateMonitor {
             return
         }
         if !wasEnabled { reset(); wasEnabled = true }
+        guard app?.screenshots.isCapturing != true else { return }
         let t = now
         guard t - lastPoll >= 0.17 else { return }; lastPoll = t
         if t - lastFocusPoll >= (focusRequestedUntil > 0 ? 0.2 : 1.0) { lastFocusPoll = t; pollFocus() }
         if t - lastUIPoll >= 0.3 { lastUIPoll = t; pollUI() }
         let windowInterval: TimeInterval = desktopPending == nil ? 0.4 : 0.17
-        if t - snapshotAt >= windowInterval, let current = windows() {
-            checkDesktop(current); snapshot = current; snapshotAt = t
-        }
+        if t - snapshotAt >= windowInterval { refreshWindows(at: t) }
     }
     func shortcut(_ code: Int, flags: CGEventFlags) {
         guard enabled else { return }

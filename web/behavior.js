@@ -2008,7 +2008,8 @@
     P.doze.step(S.asleep ? 1 : 0, dt);
     P.tailLie.step(P.lie.x, dt);
     const lie = clamp(P.lie.x, 0, 1.12);
-    if (S.lying) S.busyUntil = Math.max(S.busyUntil, t + 0.5);
+    // A settled sleeping pose is not an interaction: keep breathing at idle cadence.
+    if (S.lying && (!S.asleep || S.lying.up || !S.lying.landed || t - S.lying.landed < 2 || P.melt.x < 0.95)) S.busyUntil = Math.max(S.busyUntil, t + 0.5);
     sc = S.scene;
     const scU = sc ? (t - sc.t0) / sc.dur : 0;
 
@@ -2510,7 +2511,7 @@
       if (age > 2.6) { scene.remove(z.sprite); zs.splice(i, 1); }
     }
 
-    if (pet || popups.length || zs.length || effects.length || cross > 0.02 || S.sleep > 0.02 && S.sleep < 0.98 || t - S.wakeAt < 0.7 || S.scene) {
+    if (pet || popups.length || effects.length || cross > 0.02 || S.sleep > 0.02 && S.sleep < 0.98 || t - S.wakeAt < 0.7 || S.scene) {
       S.busyUntil = Math.max(S.busyUntil, t + 0.5);
     }
     if (opts.persist) life.tick();
@@ -2584,28 +2585,49 @@
     }
   }
 
-  let last = now(), frame = 0;
+  let last = now(), frameTimer = null, frameRAF = null;
+  const animationBusy = t => !!(window.DeskCatNintendo?.showController || controllerWasShown ||
+    S.musicListening || t < S.busyUntil || S.rec || bubble || systemBubble || clipboardFeedback);
+  function requestFrame(immediate = false) {
+    if (frozen !== null || frameRAF !== null) return;
+    if (frameTimer !== null) {
+      if (!immediate) return;
+      clearTimeout(frameTimer);
+      frameTimer = null;
+    }
+    const t = now();
+    const fps = animationBusy(t) ? 60 : 15;
+    // Idle: avoid waking JavaScript on every display refresh just to discard a frame.
+    const delay = immediate || fps === 60 ? 0 : Math.max(0, (1 / fps - (t - last)) * 1000 - 10);
+    const queue = () => {
+      frameTimer = null;
+      frameRAF = requestAnimationFrame(() => { frameRAF = null; loop(); });
+    };
+    if (delay > 0) frameTimer = setTimeout(queue, delay);
+    else queue();
+  }
   function loop() {
-    requestAnimationFrame(loop);
-    S.ticks = (S.ticks || 0) + 1;
     if (frozen !== null) return;
     const t = now();
+    // Do not double the rendering load on 120 Hz displays.
+    if (t - last < 1 / 60 - 0.002) { requestFrame(); return; }
     const dt = Math.min(0.1, t - last);
-    const busy = !!window.DeskCatNintendo?.showController || controllerWasShown || t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
-    // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
-    if (!busy && ++frame % 3 !== 0) return;
     last = t;
+    S.ticks = (S.ticks || 0) + 1;
     update(t, dt);
     renderer.render(scene, camera);
     reportFeedbackGeometry();
     if (S.rec) capture(t);
     if (S.cursor) {
-      const hit = hitTest(S.cursor.x, S.cursor.y);
+      const { x, y } = S.cursor;
+      // Never raycast a pointer outside the panel; still publish the transition to none.
+      const hit = x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight ? hitTest(x, y) : 'none';
       if (hit !== S.hit) {
         S.hit = hit;
         post({ hit });
       }
     }
+    requestFrame();
   }
 
   // Runs a test from the 调节 window, or a check in dev.
@@ -3174,6 +3196,17 @@
     hitTest,
     state: S,
   };
+
+  // Native input can wake an idle render immediately. Keep a single pending frame.
+  for (const name of Object.keys(window.cat)) {
+    const handler = window.cat[name];
+    if (typeof handler !== 'function' || name === 'hitTest') continue;
+    window.cat[name] = function (...args) {
+      const result = handler.apply(this, args);
+      if (animationBusy(now())) requestFrame(true);
+      return result;
+    };
+  }
 
   // Holiday outfit from today's date, unless switched off (`festival: false`) or forced (`outfit`).
   function applyOutfit() {

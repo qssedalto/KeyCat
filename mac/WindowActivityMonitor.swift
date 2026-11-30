@@ -826,6 +826,8 @@ final class DeskCatWindowActivityMonitor {
     }
 
     private var windowObserver: AXObserver?
+    private var lastObserverAttempt: TimeInterval = -100
+    private var destructionRetryAfter: [CGWindowID: TimeInterval] = [:]
 
     private var watchedWindows:
         [CGWindowID: AXUIElement] = [:]
@@ -1069,6 +1071,7 @@ final class DeskCatWindowActivityMonitor {
 
             closeMissingSamples.removeValue(forKey: id)
             closeTrackedWindows.removeValue(forKey: id)
+            destructionRetryAfter.removeValue(forKey: id)
 
             destructionCandidates.removeValue(forKey: id)
             missingSince.removeValue(forKey: id)
@@ -1137,6 +1140,8 @@ final class DeskCatWindowActivityMonitor {
         }
 
         windowObserver = nil
+        lastObserverAttempt = -100
+        destructionRetryAfter.removeAll()
 
         watchedWindows.removeAll()
         knownWindowIDs.removeAll()
@@ -1156,8 +1161,9 @@ final class DeskCatWindowActivityMonitor {
         root: AXUIElement
     ) {
 
-        guard windowObserver == nil
+        guard windowObserver == nil, uptime - lastObserverAttempt >= 5
         else { return }
+        lastObserverAttempt = uptime
 
         var observer: AXObserver?
 
@@ -1548,7 +1554,13 @@ final class DeskCatWindowActivityMonitor {
             closeTrackedWindows.removeValue(forKey: oldID)
             closeMissingSamples.removeValue(forKey: oldID)
             destructionCandidates.removeValue(forKey: oldID)
-            watchedWindows.removeValue(forKey: oldID)
+            // A server-ID alias for the same AX element keeps its registration.
+            if let existing = watchedWindows.removeValue(forKey: oldID), watchedWindows[id] == nil {
+                watchedWindows[id] = existing
+            }
+            if let retry = destructionRetryAfter.removeValue(forKey: oldID), destructionRetryAfter[id] == nil {
+                destructionRetryAfter[id] = retry
+            }
             missingSince.removeValue(forKey: oldID)
         }
 
@@ -1556,6 +1568,9 @@ final class DeskCatWindowActivityMonitor {
             closeDebug("Tracking verified window ID: " + String(id))
         }
 
+        if let old = closeTrackedWindows[id], !CFEqual(old, element) {
+            destructionRetryAfter.removeValue(forKey: id)
+        }
         closeTrackedWindows[id] = element
 
         guard let observer = windowObserver
@@ -1579,6 +1594,9 @@ final class DeskCatWindowActivityMonitor {
             )
         }
 
+        // Some apps reject AX notifications. Keep the existing two-sample
+        // close verification, but do not retry synchronous IPC every second.
+        guard uptime >= (destructionRetryAfter[id] ?? -100) else { return }
         let result = AXObserverAddNotification(
             observer,
             element,
@@ -1590,6 +1608,7 @@ final class DeskCatWindowActivityMonitor {
            result == .notificationAlreadyRegistered {
 
             watchedWindows[id] = element
+            destructionRetryAfter.removeValue(forKey: id)
 
             for notification in [
 
@@ -1609,6 +1628,8 @@ final class DeskCatWindowActivityMonitor {
                     Unmanaged.passUnretained(self).toOpaque()
                 )
             }
+        } else {
+            destructionRetryAfter[id] = uptime + 15
         }
     }
 

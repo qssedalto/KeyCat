@@ -34,6 +34,7 @@ final class DeskCatAppActivityMonitor {
                     guard let self,
 
                           self.enabled,
+                          self.app?.screenshots.isCapturing != true,
 
                           AXIsProcessTrusted(),
 
@@ -577,6 +578,8 @@ final class DeskCatAppActivityMonitor {
 
     private func fastClosureTick() {
 
+        // Keep the capture selection run loop free of synchronous AX queries.
+        guard app?.screenshots.isCapturing != true else { return }
         app?.systemStateMonitor.poll()
         pollRectangleActivity()
 
@@ -936,6 +939,7 @@ final class DeskCatAppActivityMonitor {
             }
         }
 
+        clock.tolerance = 0.10
         timer = clock
 
         let fastClock = Timer(
@@ -948,6 +952,7 @@ final class DeskCatAppActivityMonitor {
             }
         }
 
+        fastClock.tolerance = 0.02
         fastClosureTimer = fastClock
 
         startNativeMenuMonitor()
@@ -1348,9 +1353,11 @@ final class DeskCatAppActivityMonitor {
             return
         }
 
-        pollTerminatedApplications()
-
-        maintainWindowMonitors()
+        let capturing = app?.screenshots.isCapturing == true
+        if !capturing {
+            pollTerminatedApplications()
+            maintainWindowMonitors()
+        }
 
         launchHints = launchHints.filter {
             t - $0.value < 20
@@ -1420,9 +1427,9 @@ final class DeskCatAppActivityMonitor {
             }
         }
 
-        // Only inspect the foreground app.
-        // Do not scan all installed applications.
-        if idle < idleThreshold {
+        // Only inspect the foreground app. Time statistics above remain live
+        // during capture; synchronous accessibility inspection is deferred.
+        if !capturing && idle < idleThreshold {
 
             let monitor = windowMonitor(
                 for: running
