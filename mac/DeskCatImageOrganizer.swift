@@ -21,6 +21,8 @@ final class DeskCatImageOrganizer {
     private(set) var screenshotStatus = "尚未启用"
     private(set) var cameraStatus = "尚未启用"
     private(set) var migrationStatus = "旧程序尚未迁移"
+    private(set) var manualStatus = "尚未执行立即整理"
+    private var manualRunning = false
 
     private struct Rule {
         let id: String
@@ -86,6 +88,30 @@ final class DeskCatImageOrganizer {
         }
     }
     func scanNow() { queue.async { self.scan(force: true) } }
+
+    // Called from the existing DeskCat menu on the main thread.
+    func organizeNow() {
+        guard !manualRunning else { return }
+        guard screenshotsEnabled || cameraEnabled else {
+            manualStatus = "请先启用至少一个整理目录"
+            return
+        }
+        let alert = NSAlert()
+        alert.messageText = "立即整理已启用的图片目录？"
+        alert.informativeText = "本次跳过 1 小时／60 秒延迟。尚未同步完成、正在写入或已正确命名的图片仍会跳过，不覆盖任何文件。"
+        alert.addButton(withTitle: "立即整理")
+        alert.addButton(withTitle: "取消")
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        manualRunning = true
+        manualStatus = "正在整理…"
+        queue.async {
+            let result = self.scan(force: true, bypassDelay: true)
+            DispatchQueue.main.async {
+                self.manualRunning = false
+                self.manualStatus = result.isEmpty ? "没有已启用的目录" : result
+            }
+        }
+    }
 
     private func startEvents() {
         guard stream == nil else { return }
@@ -202,17 +228,18 @@ final class DeskCatImageOrganizer {
         states[r.id] = state
     }
 
-    private func scan(force: Bool) {
+    @discardableResult
+    private func scan(force: Bool, bypassDelay: Bool = false) -> String {
         guard screenshotsEnabled || cameraEnabled else {
             stopEvents()
             Self.rules.forEach { publish($0, "已关闭") }
-            return
+            return "没有已启用的目录"
         }
         do {
             try fm.createDirectory(at: support, withIntermediateDirectories: true)
             if !ready {
                 if !fm.fileExists(atPath: marker.path) {
-                    guard force || Date().timeIntervalSince(lastProbe) >= 30 else { return }
+                    guard force || Date().timeIntervalSince(lastProbe) >= 30 else { return "" }
                     lastProbe = Date()
                     try migrate()
                 }
@@ -224,22 +251,28 @@ final class DeskCatImageOrganizer {
             report("migration", error)
             migration("迁移或授权失败 · " + error.localizedDescription)
             Self.rules.forEach { publish($0, enabled($0) ? "等待授权（重试扫描）" : "已关闭") }
-            return
+            return "迁移或授权失败 · " + error.localizedDescription
         }
+        var summary: [String] = []
         for r in Self.rules {
             guard enabled(r) else { publish(r, "已关闭"); continue }
             let now = Date()
             guard force || now.timeIntervalSince(lastScan[r.id] ?? .distantPast) >= r.interval else { continue }
             lastScan[r.id] = now
-            do { try scan(r, now) }
-            catch {
+            do {
+                let result = try scan(r, now, bypassDelay: bypassDelay)
+                summary.append(r.folder + "：" + result)
+            } catch {
                 report(r.id, error)
-                publish(r, "访问失败 · " + error.localizedDescription)
+                let status = "访问失败 · " + error.localizedDescription
+                publish(r, status)
+                summary.append(r.folder + "：" + status)
             }
         }
+        return summary.joined(separator: "；")
     }
 
-    private func scan(_ r: Rule, _ now: Date) throws {
+    private func scan(_ r: Rule, _ now: Date, bypassDelay: Bool) throws -> String {
         let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
         let urls = try fm.contentsOfDirectory(at: folder(r), includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
         var state = try load(r)
@@ -263,7 +296,7 @@ final class DeskCatImageOrganizer {
             if let modified = values.contentModificationDate, now.timeIntervalSince(modified) < 5 {
                 waiting += 1; continue
             }
-            guard let first = state.pending[key], now.timeIntervalSince(first) >= r.delay else { continue }
+            guard let first = state.pending[key], bypassDelay || now.timeIntervalSince(first) >= r.delay else { continue }
             candidates.append((url, birth, key))
         }
         // Do not forget a pending item on a transient resource-value failure.
@@ -285,7 +318,9 @@ final class DeskCatImageOrganizer {
         }
         try save(state, r)
         if renamed > 0 { log.info("\(r.id, privacy: .public): renamed \(renamed)") }
-        publish(r, "待处理 \(state.pending.count) · 同步等待 \(waiting) · 本次完成 \(renamed)" + (failed > 0 ? " · 失败 \(failed)" : ""))
+        let status = "待处理 \(state.pending.count) · 同步等待 \(waiting) · 本次完成 \(renamed)" + (failed > 0 ? " · 失败 \(failed)" : "")
+        publish(r, status)
+        return status
     }
 
     private func probe(_ directory: URL) throws {
