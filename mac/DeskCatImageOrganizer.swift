@@ -14,6 +14,7 @@ final class DeskCatImageOrganizer {
     private var timer: DispatchSourceTimer?
     private var lastScan = [String: Date]()
     private var lastError = [String: Date]()
+    private var downloadRequests = [String: Date]()
     private var states = [String: State]()
     private var ready = false
     private var lastProbe = Date.distantPast
@@ -59,7 +60,7 @@ final class DeskCatImageOrganizer {
         }
         let alert = NSAlert()
         alert.messageText = "启用 iCloud 图片整理"
-        alert.informativeText = "DeskCat 将整理 \(rule.folder) 顶层图片，保留文件内容和扩展名。首次启用会检查两个 iCloud 目录的权限，通过读写测试后停用旧 Python 服务，并保留其备份。尚未整理的图片也会进入延迟队列。"
+        alert.informativeText = "DeskCat 将整理 \(rule.folder) 顶层图片，保留文件内容和扩展名。首次启用会检查两个 iCloud 目录的权限，通过读写测试后停用旧 Python 服务，并保留其备份。尚未整理的图片也会进入延迟队列；到达处理时间后，仅对尚未下载的待整理图片请求 iCloud 下载。"
         alert.addButton(withTitle: "启用")
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -98,7 +99,7 @@ final class DeskCatImageOrganizer {
         }
         let alert = NSAlert()
         alert.messageText = "立即整理已启用的图片目录？"
-        alert.informativeText = "本次跳过 1 小时／60 秒延迟。尚未同步完成、正在写入或已正确命名的图片仍会跳过，不覆盖任何文件。"
+        alert.informativeText = "本次跳过 1 小时／60 秒延迟。仅下载需要整理的云端图片，下载完成后自动继续；正在写入的图片等待稳定，已命名的图片不会重复处理，也不会覆盖文件。"
         alert.addButton(withTitle: "立即整理")
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -273,7 +274,7 @@ final class DeskCatImageOrganizer {
     }
 
     private func scan(_ r: Rule, _ now: Date, bypassDelay: Bool) throws -> String {
-        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey]
+        let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .creationDateKey, .contentModificationDateKey, .isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey, .ubiquitousItemIsDownloadingKey, .ubiquitousItemDownloadingErrorKey]
         let urls = try fm.contentsOfDirectory(at: folder(r), includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
         var state = try load(r)
         let boot = Self.bootID()
@@ -281,6 +282,9 @@ final class DeskCatImageOrganizer {
         var present = Set<String>()
         var candidates: [(URL, Date, String)] = []
         var waiting = 0
+        var requested = 0
+        var downloadFailed = 0
+        var cloudPaths = Set<String>()
         for url in urls {
             guard Self.extensions.contains(url.pathExtension.lowercased()), !Self.alreadyNamed(url, r) else { continue }
             guard let values = try? url.resourceValues(forKeys: keys),
@@ -289,16 +293,42 @@ final class DeskCatImageOrganizer {
             let key = url.lastPathComponent + "|" + String(birth.timeIntervalSince1970)
             present.insert(key)
             if state.pending[key] == nil { state.pending[key] = now }
-            else if rebooted { state.pending[key] = now.addingTimeInterval(-r.delay) }
+            // Persist manual eligibility even when the actual file is still downloading.
+            if bypassDelay || rebooted {
+                state.pending[key] = min(state.pending[key] ?? now, now.addingTimeInterval(-r.delay))
+            }
+            let due = state.pending[key].map { now.timeIntervalSince($0) >= r.delay } ?? false
             if values.isUbiquitousItem == true && values.ubiquitousItemDownloadingStatus != .current {
-                waiting += 1; continue
+                waiting += 1
+                cloudPaths.insert(url.path)
+                if due {
+                    if let error = values.ubiquitousItemDownloadingError {
+                        downloadFailed += 1
+                        report(r.id + ".download", error)
+                    }
+                    // Request only overdue or manually selected pending files; never the whole directory.
+                    if values.ubiquitousItemIsDownloading != true &&
+                        now.timeIntervalSince(downloadRequests[url.path] ?? .distantPast) >= 120 {
+                        downloadRequests[url.path] = now
+                        do {
+                            try fm.startDownloadingUbiquitousItem(at: url)
+                            requested += 1
+                        } catch {
+                            if values.ubiquitousItemDownloadingError == nil { downloadFailed += 1 }
+                            report(r.id + ".download", error)
+                        }
+                    }
+                }
+                continue
             }
             if let modified = values.contentModificationDate, now.timeIntervalSince(modified) < 5 {
                 waiting += 1; continue
             }
-            guard let first = state.pending[key], bypassDelay || now.timeIntervalSince(first) >= r.delay else { continue }
+            guard due else { continue }
             candidates.append((url, birth, key))
         }
+        let folderPrefix = folder(r).path + "/"
+        downloadRequests = downloadRequests.filter { !$0.key.hasPrefix(folderPrefix) || cloudPaths.contains($0.key) }
         // Do not forget a pending item on a transient resource-value failure.
         let names = Set(urls.map { $0.lastPathComponent })
         state.pending = state.pending.filter { present.contains($0.key) || names.contains(String($0.key.split(separator: "|", omittingEmptySubsequences: false).dropLast().joined(separator: "|"))) }
@@ -319,8 +349,9 @@ final class DeskCatImageOrganizer {
         try save(state, r)
         if renamed > 0 { log.info("\(r.id, privacy: .public): renamed \(renamed)") }
         let status = "待处理 \(state.pending.count) · 同步等待 \(waiting) · 本次完成 \(renamed)" + (failed > 0 ? " · 失败 \(failed)" : "")
-        publish(r, status)
-        return status
+        let detail = status + (requested > 0 ? " · 已请求下载 \(requested)" : "") + (downloadFailed > 0 ? " · 下载异常 \(downloadFailed)" : "")
+        publish(r, detail)
+        return detail
     }
 
     private func probe(_ directory: URL) throws {
