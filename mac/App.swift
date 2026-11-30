@@ -350,14 +350,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         physicalMotion.setRecording(statusReports && !privacy)
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()
+        let delta = pendingDelta
+        pendingDelta = .zero
+        // Keep statistics and controller routing alive, defer cosmetic polling during capture.
+        guard !screenshots.isCapturing else { return }
         adjustmentMonitor.poll()
         systemStateMonitor.pollSpotlightFast()
         feedbackOverlay.tick()
         let screen = NSEvent.mouseLocation
-        let delta = pendingDelta
-        pendingDelta = .zero
-        // Keep input statistics running, but do not drive hidden cat animations or cursors during selection.
-        guard !screenshots.isCapturing else { return }
         for cat in cats {
             let page = cat.pagePoint(screen: screen)
             var calls: [String] = []
@@ -514,6 +514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             source: source
         )
 
+        guard !screenshots.isCapturing else { return }
         selectPointer(source)
         pendingDelta.x += event.deltaX
         pendingDelta.y += event.deltaY
