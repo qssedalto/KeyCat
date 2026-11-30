@@ -34,10 +34,10 @@ cleanup() {
         "$LSREGISTER" -f "$PREVIOUS_TARGET" >/dev/null 2>&1 || true
         open "$PREVIOUS_TARGET" >/dev/null 2>&1 || true
     fi
-    if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then rm -rf "$STAGE"; fi
     if [ -n "$PREVIOUS" ] && [ -d "$PREVIOUS" ] && [ ! -e "$APP" ]; then
         mv "$PREVIOUS" "$PREVIOUS_TARGET"
     fi
+    if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then rm -rf "$STAGE"; fi
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -98,7 +98,7 @@ if [ -e "$APP" ] && [ -e "$LEGACY_APP" ]; then
 fi
 if [ -e "$LEGACY_APP" ]; then PREVIOUS_TARGET="$LEGACY_APP"; fi
 if [ -e "$PREVIOUS_TARGET" ]; then
-    PREVIOUS="$DEST/.DeskCat-previous.$"
+    PREVIOUS="$STAGE/Previous.app"
     mv "$PREVIOUS_TARGET" "$PREVIOUS"
 fi
 mv "$STAGE/DeskCat.app" "$APP"
