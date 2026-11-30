@@ -188,7 +188,7 @@
         <div class="cta">
           <a class="btn" id="dl" href="https://github.com/qssedalto/KeyCat/releases/latest">
             <svg id="dl-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-            <span><b id="dl-label">免费下载</b><small id="dl-sub">macOS 13+ · Intel / Apple 芯片</small></span>
+            <span><b id="dl-label">免费下载</b><small id="dl-sub">macOS 26+ · Intel / Apple 芯片</small></span>
           </a>
           <span class="alt" id="dl-alt"><a href="#install">安装说明</a></span>
         </div>
@@ -215,7 +215,7 @@
         <div class="feature"><div class="ico">😾</div><h3>有自己的脾气</h3><p>摸头会眯眼，太久没人理会睡着，被烦到了会竖起耳朵、用尾巴捶桌子。</p></div>
         <div class="feature"><div class="ico">🎨</div><h3>11 种毛色</h3><p>黑猫、橘猫、三花、暹罗、布偶、德文卷毛……还能换眼睛颜色、加项圈和腮红。</p></div>
         <div class="feature"><div class="ico">📺</div><h3>直播友好</h3><p>大小可调，打开鼠标穿透后点击直接落到下层窗口，猫照常显示和反应。</p></div>
-        <div class="feature"><div class="ico">✂️</div><h3>局部截图</h3><p>Fn + F3 选择区域，截图固定在桌面，支持文字识别。</p></div>
+        <div class="feature"><div class="ico">✂️</div><h3>局部截图</h3><p>Fn + F3 冻结屏幕，支持像素放大镜、10 倍缩放与精确选区，截图固定在桌面。</p></div>
         <div class="feature"><div class="ico">🔒</div><h3>不偷看</h3><p>只知道按的是哪个键，不记录输入内容；除了检查更新不联网，开源可查。</p></div>
       </div>
     </section>
@@ -225,7 +225,7 @@
       <div class="install">
         <div class="os" id="os-mac">
           <h3>macOS <span class="tag" hidden>你的系统</span></h3>
-          <div class="req">macOS 13 及以上，Intel 和 Apple 芯片都支持</div>
+          <div class="req">macOS 26 及以上，Intel 和 Apple 芯片都支持</div>
           <ol>
             <li><b>推荐：</b>打开「终端」，粘贴这行命令回车，会装到「应用程序」并打开：
               <div class="cmd"><pre id="mac-cmd">curl -L -o /tmp/DeskCat-macOS.zip https://github.com/qssedalto/KeyCat/releases/latest/download/DeskCat-macOS.zip &amp;&amp; unzip -qo /tmp/DeskCat-macOS.zip -d /Applications &amp;&amp; open /Applications/DeskCat.app</pre><button class="copy" data-copy="mac-cmd">复制</button></div>
@@ -255,7 +255,7 @@
   // The project distributes a single macOS installer.
   $('dl').href = LATEST + 'DeskCat-macOS.zip';
   $('dl-label').textContent = '下载 macOS 版';
-  $('dl-sub').textContent = 'macOS 13+ · Intel / Apple 芯片';
+  $('dl-sub').textContent = 'macOS 26+ · Intel / Apple 芯片';
   $('dl-alt').innerHTML = '<a href="#install">终端一键安装</a>';
 
   for (const b of document.querySelectorAll('.copy')) {

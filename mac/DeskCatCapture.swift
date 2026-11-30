@@ -1,15 +1,16 @@
 import Cocoa
 import CoreGraphics
 import Vision
+import ScreenCaptureKit
 
 /// Explicit, user-initiated captures only. Never records a screen stream.
 @MainActor
 final class DeskCatCaptureController {
     private weak var app: AppDelegate?
     private var cards: [UUID: DeskCatCaptureCard] = [:]
-    private var task: Process?
+    private var captureTask: Task<Void, Never>?
+    private var captureID: UUID?
     private var selector: DeskCatRegionSelector?
-    private var temporaryDirectory: URL?
     private var hiddenWindows: [NSWindow] = []
     private var pending = false
     private var lastShortcut: TimeInterval = -100
@@ -42,7 +43,7 @@ final class DeskCatCaptureController {
         // Let the original key animation/statistics and event delivery finish first.
         pending = true
         DispatchQueue.main.async { [weak self] in
-            guard let self, !self.stopping else { return }
+            guard let self, !self.stopping, self.pending else { return }
             self.pending = false
             self.capture()
         }
@@ -63,74 +64,50 @@ final class DeskCatCaptureController {
             return
         }
         pending = true
-        let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DeskCat-\(UUID().uuidString)", isDirectory: true)
-        do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
-                                                    attributes: [.posixPermissions: 0o700])
-        } catch {
-            pending = false
-            app.log("DeskCat capture temp directory: \(error.localizedDescription)")
-            app.systemFeedback("无法创建截图临时目录")
-            return
-        }
-        temporaryDirectory = directory
-        let output = directory.appendingPathComponent("capture.png")
+        let id = UUID()
+        captureID = id
         hiddenWindows = (app.cats.map { $0.panel as NSWindow } + cards.values.map { $0.panel as NSWindow })
             .filter { $0.isVisible }
         app.feedbackOverlay.reset()
         for window in hiddenWindows { window.orderOut(nil) }
-        // Draw our own selector rather than asking the system to enter interactive mode.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
-            guard let self, !self.stopping, self.pending else { return }
-            let selector = DeskCatRegionSelector { [weak self] region in
-                guard let self, !self.stopping, self.pending else { return }
-                self.selector = nil
-                guard let region else {
-                    self.finish(output: output, status: -1)
-                    return
+
+        captureTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let frames = try await DeskCatFrozenScreen.capture()
+                try Task.checkCancellation()
+                guard self.captureID == id, self.pending, !self.stopping else { return }
+                self.captureTask = nil
+                let selector = DeskCatRegionSelector(frames: frames) { [weak self] cropped in
+                    guard let self, self.captureID == id else { return }
+                    self.finish(cropped)
                 }
-                // The overlay must be absent from the captured pixels.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    self?.captureRegion(region, output: output)
-                }
+                self.selector = selector
+                selector.start()
+            } catch {
+                guard self.captureID == id, !self.stopping else { return }
+                self.app?.log("DeskCat ScreenCaptureKit: \(error.localizedDescription)")
+                self.finish(nil)
+                if !(error is CancellationError) { self.app?.systemFeedback("无法冻结屏幕，请检查屏幕录制权限") }
             }
-            self.selector = selector
-            selector.start()
         }
     }
 
     func cancelSelection() {
-        selector?.cancel()
-    }
-
-    private func captureRegion(_ region: CGRect, output: URL) {
-        guard !stopping, pending else { return }
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-        let r = region.integral
-        let rect = "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))"
-        // Capture only the selected rectangle; mute the built-in shutter sound.
-        process.arguments = ["-x", "-t", "png", "-R" + rect, output.path]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] finished in
-            let status = finished.terminationStatus
-            DispatchQueue.main.async { self?.finish(output: output, status: status) }
-        }
-        task = process
-        do { try process.run() }
-        catch {
-            app?.log("DeskCat screenshot launch: \(error.localizedDescription)")
-            finish(output: output, status: -1)
-            app?.systemFeedback("无法启动截图")
+        guard pending else { return }
+        if let selector {
+            selector.cancel()
+        } else {
+            captureTask?.cancel()
+            finish(nil)
         }
     }
 
-    private func finish(output: URL, status: Int32) {
+    private func finish(_ cropped: CGImage?) {
         guard !stopping else { return }
-        defer { cleanupTemporary() }
-        task = nil
+        captureID = nil
+        captureTask = nil
+        selector = nil
         pending = false
         // Restore only panels that were visible before capture and still exist.
         let live = (app?.cats.map { $0.panel as NSWindow } ?? []) + cards.values.map { $0.panel as NSWindow }
@@ -138,10 +115,11 @@ final class DeskCatCaptureController {
             window.orderFrontRegardless()
         }
         hiddenWindows.removeAll()
-        guard status == 0, let data = try? Data(contentsOf: output),
+        guard let cropped else { return }
+        let bitmap = NSBitmapImageRep(cgImage: cropped)
+        guard let data = bitmap.representation(using: .png, properties: [:]),
               let image = NSImage(data: data), image.isValid else {
-            // Esc and empty selections are normal cancellations; no card or count.
-            app?.log("DeskCat capture ended without image (status \(status))")
+            app?.systemFeedback("截图编码失败")
             return
         }
         let card = DeskCatCaptureCard(data: data, image: image, owner: self)
@@ -156,18 +134,13 @@ final class DeskCatCaptureController {
         app?.systemFeedback("截图已固定", kind: "system")
     }
 
-    private func cleanupTemporary() {
-        if let directory = temporaryDirectory { try? FileManager.default.removeItem(at: directory) }
-        temporaryDirectory = nil
-    }
-
     func stop() {
         stopping = true
+        captureID = nil
+        captureTask?.cancel()
+        captureTask = nil
         selector?.cancel()
         selector = nil
-        if let task, task.isRunning { task.terminate() }
-        task = nil
-        cleanupTemporary()
         hiddenWindows.removeAll()
         closeAll()
     }
