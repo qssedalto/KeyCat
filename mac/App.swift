@@ -61,6 +61,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var capsLockMonitor = DeskCatCapsLockMonitor(app: self)
     lazy var dictationMonitor = DeskCatDictationMonitor(app: self)
     lazy var systemStateMonitor = DeskCatSystemStateMonitor(app: self)
+    let musicBeatMonitor = DeskCatMusicBeatMonitor()
+    var musicAudioEnabled = false
+    var musicTaps: [TimeInterval] = []
+    var lastMusicPresentation = false
+    var lastMusicIdlePoll: TimeInterval = -100
     lazy var adjustmentMonitor = DeskCatAdjustmentMonitor(app: self)
     lazy var clipboardHUD = CatClipboardHUD(app: self)
     lazy var feedbackOverlay = DeskCatFeedbackOverlay(app: self)
@@ -484,6 +489,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         feedbackOverlay.reset()
 
         adjustmentMonitor.reset()
+        setMusicAudio(false)
         systemStateMonitor.stop()
         appActivityMonitor.stop()
         capsLockMonitor.stop()
@@ -530,7 +536,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sendNintendoPose()
             pollNintendoGameMode(force: true)
         }
-        cat.js("cat.musicPlaying(\(systemStateMonitor.musicPlaying))")
+        cat.js("cat.musicPlaying(\(musicPresentationPlaying))")
+        cat.js("cat.musicTempo(\(musicEffectiveBPM),false)")
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())
@@ -618,6 +625,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func tick() {
         systemStateMonitor.pollMusicPlayback()
+        pollMusicPresentation()
         pollNintendoInput()
         updateNintendoKeyboard()
         pollNintendoGameMode()
@@ -2633,5 +2641,96 @@ final class CatClipboardHUD {
         guard let data = try? JSONSerialization.data(withJSONObject: [text, kind]),
               let json = String(data: data, encoding: .utf8) else { return }
         app.main.js("cat.clipboardActivity(...\(json))")
+    }
+}
+
+
+@MainActor
+extension AppDelegate {
+    var musicMode: String {
+        get {
+            let value = defaults.string(forKey: "musicMode") ?? "auto"
+            return ["auto","on","off"].contains(value) ? value : "auto"
+        }
+        set {
+            guard ["auto","on","off"].contains(newValue) else { return }
+            defaults.set(newValue, forKey: "musicMode")
+            if newValue == "off" { setMusicAudio(false) }
+            publishMusicPresentation()
+        }
+    }
+    var musicManualBPM: Int {
+        get { min(220, max(40, defaults.object(forKey: "musicManualBPM") as? Int ?? 120)) }
+        set {
+            defaults.set(min(220, max(40,newValue)), forKey: "musicManualBPM")
+            publishMusicTempo(resetPhase: false)
+        }
+    }
+    var musicPresentationPlaying: Bool {
+        guard !privacy, musicMode != "off" else { return false }
+        return musicMode == "on" || systemStateMonitor.musicPlaying ||
+            (musicAudioEnabled && musicBeatMonitor.active && musicBeatMonitor.bpm > 0)
+    }
+    var musicEffectiveBPM: Double {
+        musicAudioEnabled && musicBeatMonitor.bpm > 0 ? musicBeatMonitor.bpm : Double(musicManualBPM)
+    }
+    func publishMusicPresentation() {
+        js("cat.musicPlaying(\(musicPresentationPlaying))")
+        publishMusicTempo(resetPhase: false)
+    }
+    func publishMusicTempo(resetPhase: Bool) {
+        js("cat.musicTempo(\(musicEffectiveBPM),\(resetPhase))")
+    }
+    func setMusicAudio(_ enabled: Bool) {
+        musicAudioEnabled = enabled && !privacy && musicMode != "off"
+        if musicAudioEnabled {
+            musicBeatMonitor.onUpdate = { [weak self] bpm, _, beat, _ in
+                guard let self, self.musicAudioEnabled, !self.privacy else { return }
+                let playing = self.musicPresentationPlaying
+                if playing != self.lastMusicPresentation {
+                    self.lastMusicPresentation = playing
+                    self.js("cat.musicPlaying(\(playing))")
+                }
+                self.publishMusicTempo(resetPhase: beat && bpm > 0)
+            }
+            musicBeatMonitor.start()
+        } else {
+            musicBeatMonitor.stop()
+        }
+        publishMusicPresentation()
+    }
+    func tapMusicTempo() {
+        // Tapping is an explicit manual override, even if audio analysis was on.
+        if musicAudioEnabled { setMusicAudio(false) }
+        let t = ProcessInfo.processInfo.systemUptime
+        if let last = musicTaps.last, t-last > 2 { musicTaps.removeAll() }
+        musicTaps.append(t)
+        if musicTaps.count > 7 { musicTaps.removeFirst(musicTaps.count-7) }
+        let intervals = zip(musicTaps.dropFirst(),musicTaps).map { $0.0-$0.1 }
+            .filter { $0 >= 60.0/220 && $0 <= 60.0/40 }.sorted()
+        if intervals.count >= 2 {
+            musicManualBPM = Int((60 / intervals[intervals.count/2]).rounded())
+        }
+        publishMusicTempo(resetPhase: true)
+    }
+    func pollMusicPresentation() {
+        if privacy && musicAudioEnabled { setMusicAudio(false) }
+        let playing = musicPresentationPlaying
+        if playing != lastMusicPresentation {
+            lastMusicPresentation = playing
+            js("cat.musicPlaying(\(playing))")
+        }
+        guard playing else { return }
+        let t = ProcessInfo.processInfo.systemUptime
+        guard t-lastMusicIdlePoll >= 0.20 else { return }
+        lastMusicIdlePoll = t
+        let types: [CGEventType] = [.keyDown,.keyUp,.flagsChanged,.mouseMoved,.leftMouseDown,.leftMouseUp,
+            .rightMouseDown,.rightMouseUp,.otherMouseDown,.otherMouseUp,.scrollWheel,
+            .leftMouseDragged,.rightMouseDragged,.otherMouseDragged]
+        let idle = types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+        let held = heldKeys.keys.contains { CGEventSource.keyState(.combinedSessionState,key:CGKeyCode($0)) } ||
+            heldModifiers.contains { CGEventSource.keyState(.combinedSessionState,key:CGKeyCode($0)) } ||
+            [CGMouseButton.left,.right,.center].contains { CGEventSource.buttonState(.combinedSessionState,button:$0) }
+        if idle.isFinite { js("cat.musicIdle(\(max(0,min(3600,idle))),\(held))") }
     }
 }

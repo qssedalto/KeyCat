@@ -472,7 +472,7 @@ final class DeskCatSystemStateMonitor {
         let playing = enabled && musicStates.values.contains("playing")
         guard playing != musicPlaying else { return }
         musicPlaying = playing
-        app?.js("cat.musicPlaying(\(playing))")
+        app?.publishMusicPresentation()
     }
     private func clearMusicState() {
         musicEpoch += 1
