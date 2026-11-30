@@ -2699,6 +2699,42 @@ extension AppDelegate {
         }
         publishMusicPresentation()
     }
+    func showMusicTapPanel() {
+        if musicMode == "off" { musicMode = "on" }
+        if musicAudioEnabled { setMusicAudio(false) }
+        musicTaps.removeAll()
+        let alert = NSAlert()
+        alert.messageText = "跟着音乐点拍"
+        alert.informativeText = "每个节拍点击一次，至少连续点击 3 次。当前节奏会即时更新。"
+        let button = NSButton(title: "点拍 · \(musicManualBPM) BPM", target: self,
+                              action: #selector(musicTapButton(_:)))
+        button.frame = NSRect(x: 0, y: 0, width: 240, height: 44)
+        button.bezelStyle = .rounded
+        alert.accessoryView = button
+        alert.addButton(withTitle: "完成")
+        alert.runModal()
+    }
+    @objc func musicTapButton(_ sender: NSButton) {
+        tapMusicTempo()
+        sender.title = "点拍 · \(musicManualBPM) BPM"
+    }
+    func showCustomMusicBPM() {
+        let alert = NSAlert()
+        alert.messageText = "设置手动 BPM"
+        alert.informativeText = "输入 40–220 之间的整数。手动设置将关闭实时节拍检测。"
+        let field = NSTextField(string: String(musicManualBPM))
+        field.frame = NSRect(x: 0,y: 0,width: 180,height: 24)
+        alert.accessoryView = field
+        alert.addButton(withTitle: "确定")
+        alert.addButton(withTitle: "取消")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn,
+           let value = Int(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+           (40...220).contains(value) {
+            setMusicAudio(false)
+            musicManualBPM = value
+        }
+    }
     func tapMusicTempo() {
         // Tapping is an explicit manual override, even if audio analysis was on.
         if musicAudioEnabled { setMusicAudio(false) }

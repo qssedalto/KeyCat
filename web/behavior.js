@@ -2935,7 +2935,7 @@
       K.trackpadProp.setContact(x, y);
       if (S.pointerDevice !== 'trackpad') return;
       const t = now();
-      if (!was || oldX !== K.trackpadProp.offset.x || oldZ !== K.trackpadProp.offset.z) {
+      if (!was || Math.abs(oldX - K.trackpadProp.offset.x) + Math.abs(oldZ - K.trackpadProp.offset.z) > 0.003) {
         S.lastMouse = t;
         S.busyUntil = Math.max(S.busyUntil, t + 0.3);
         noteInput('mouse');
