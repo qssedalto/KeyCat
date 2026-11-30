@@ -135,7 +135,11 @@ final class PairCheck {
 
 let app = NSApplication.shared
 let arguments = CommandLine.arguments
-if let i = arguments.firstIndex(of: "--pair-check"), i + 1 < arguments.count {
+if arguments.contains("--capture-check") {
+    let ok = DeskCatFrozenScreen.selfCheck()
+    print(ok ? "Capture crop and pixel orientation: OK" : "Capture crop and pixel orientation: FAILED")
+    exit(ok ? 0 : 1)
+} else if let i = arguments.firstIndex(of: "--pair-check"), i + 1 < arguments.count {
     let check = MainActor.assumeIsolated { PairCheck(dir: URL(fileURLWithPath: arguments[i + 1])) }
     app.setActivationPolicy(.accessory)
     MainActor.assumeIsolated { check.start() }

@@ -63,6 +63,7 @@ if otool -L "$BUILT/Contents/MacOS/DeskCat" | sed -n '/^[[:space:]]/p' | awk '{p
     exit 1
 fi
 codesign --verify --deep --strict --verbose=2 "$BUILT"
+"$BUILT/Contents/MacOS/DeskCat" --capture-check
 
 STAGE="$(mktemp -d "$DEST/.DeskCat-install.XXXXXX")"
 ditto "$BUILT" "$STAGE/DeskCat.app"

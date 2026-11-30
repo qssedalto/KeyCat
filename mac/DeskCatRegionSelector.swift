@@ -384,7 +384,8 @@ private final class DeskCatSelectionView: NSView {
         outline(NSBezierPath(rect: box))
         outline(NSBezierPath(rect: CGRect(x: box.minX + (x-crop.minX)*cell,
                                            y: box.minY + (y-crop.minY)*cell, width: cell, height: cell)))
-        let label = "x \(Int(x))  y \(Int(full.height-y-1))"
+        let hex = frozen.rgb(at: CGPoint(x: x, y: y)).map { String(format: "#%02X%02X%02X", Int($0[0]), Int($0[1]), Int($0[2])) } ?? ""
+        let label = "\(Int(x)),\(Int(full.height-y-1)) \(hex)"
         let labelRect = CGRect(x:box.minX,y:box.minY-20,width:box.width,height:20)
         NSColor.black.withAlphaComponent(0.9).setFill(); NSBezierPath(rect: labelRect).fill()
         let attrs: [NSAttributedString.Key: Any] = [.font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
