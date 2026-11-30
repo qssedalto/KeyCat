@@ -87,6 +87,7 @@ final class DeskCatCaptureController {
                     guard let self, self.captureID == id else { return }
                     self.finish(cropped)
                 }
+                selector.diagnostics = { [weak self] timing in self?.app?.log(timing) }
                 self.selector = selector
                 selector.start()
             } catch {
@@ -114,6 +115,7 @@ final class DeskCatCaptureController {
         captureTask = nil
         selector = nil
         pending = false
+        app?.flushCaptureInput()
         // Restore only panels that were visible before capture and still exist.
         let live = (app?.cats.map { $0.panel as NSWindow } ?? []) + cards.values.map { $0.panel as NSWindow }
         for window in hiddenWindows where live.contains(where: { $0 === window }) {
@@ -141,6 +143,7 @@ final class DeskCatCaptureController {
 
     func stop() {
         stopping = true
+        app?.flushCaptureInput()
         captureID = nil
         captureTask?.cancel()
         captureTask = nil

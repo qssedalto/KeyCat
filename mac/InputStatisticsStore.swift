@@ -199,6 +199,34 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
     }
 
     // Input callbacks only enqueue timestamped aggregate counters.
+    // Submit high-frequency screenshot pointer samples in one queue job.
+    // Unlike second-level motion summaries, keep every original millisecond bucket.
+    func recordCaptureDistances(_ samples: [DeskCatCaptureDistanceSample]) {
+        guard !samples.isEmpty else { return }
+        var allowed: [String: Bool] = [:]
+        var batch: [Bucket: Int64] = [:]
+        for sample in samples {
+            let key = sample.category + ":" + sample.source
+            let permitted: Bool
+            if let cached = allowed[key] { permitted = cached }
+            else {
+                permitted = DeskCatFeatures.allowsMetric(sample.category, source: sample.source)
+                allowed[key] = permitted
+            }
+            guard permitted, sample.timeMS >= 0, sample.count > 0, sample.count <= 1_000_000 else { continue }
+            let bucket = Bucket(time: sample.timeMS, category: sample.category, name: sample.name, source: sample.source)
+            batch[bucket, default: 0] += sample.count
+        }
+        guard !batch.isEmpty else { return }
+        let accepted = batch
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            for (bucket, count) in accepted { self.pending[bucket, default: 0] += count }
+            self.pendingEvents += accepted.count
+            if self.pendingEvents >= 256 { _ = self.flush() }
+        }
+    }
+
     func record(
         _ category: String,
         _ name: String,

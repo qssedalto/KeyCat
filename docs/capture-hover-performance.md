@@ -1,5 +1,22 @@
-# Screenshot pre-selection latency
+# Screenshot hover performance
 
-The screenshot selector draws its own black-and-white crosshair for the entire session. The system cursor is hidden once with public NSCursor API and restored on the common finish/cancel path. Ordinary unzoomed hover reads the latest NSEvent.mouseLocation and immediately updates the existing three overlay layer positions, skipping duplicate pixel positions. No display link or custom private WindowServer API is used. The two pre-rendered dash strips are a DeskCat optimization, not a claim about Shottr's implementation. The full-resolution frozen image is unchanged. Precision, zoom, magnifier and selection geometry retain their existing paths; background window/AX polling and cosmetic mouse feedback remain deferred during capture.
+This revision uses one opaque, manually managed Core Animation layer-hosting view per display, rather than three AppKit-managed full-screen views. It preserves the frozen full-resolution image, the self-drawn black/white crosshair and two cached dashed guide strips. Direct event-driven updates read the latest pointer coordinate, skip duplicates and disable implicit animations. The existing AppKit mouse coalescing policy is saved/restored; coalescing is enabled during capture. No private CGS APIs or forced CATransaction.flush calls.
 
-On close, the selector writes one aggregate NSLog line per display with ordinary hover handler mean/max and maximum event age. Those values do not measure compositor presentation or end-to-end latency. Test on macOS with fast mouse and trackpad motion, multi-display, Option magnifier, Command, WASD, zoom, selection/Return, Escape and display changes. Use Instruments for actual presentation performance. No local macOS profiling or compilation was available.
+During capture, the 60 Hz pet frame loop no longer constructs animation JavaScript or polls system state. Mouse/scroll distance samples are buffered in bounded batches of 512 or one second, then submitted as one SQLite queue job with original millisecond keys; the physical motion statistics are also flushed and discarded cosmetic animation is not replayed. The normal path is unchanged. Existing feature/permission policies remain in force.
+
+References (architecture only, no external code copied):
+- User-supplied Shottr 1.10.0 read-only analysis, sections 4.1–4.5, 4.12–4.13, 7: immutable snapshot, persistent overlay layers, latest mouse position, no implicit actions. Its actual guides are CAShapeLayer, unlike our strips.
+- https://developer.apple.com/documentation/appkit/nsview/wantslayer (layer-hosting setup)
+- https://github.com/iSoldLeo/Mio/blob/main/Mio/Selection/SelectionPresenter.swift (direct panel content view and session cleanup)
+- https://github.com/uuu4/shotty/blob/main/main.swift (one fullscreen overlay view, frozen screen, minimal capture architecture). Its draw method redraws the image; we do not adopt that path.
+- https://github.com/ostoolkit/openscreenshot (separate capture/selection modules).
+
+After dismissing a capture, log.txt contains a single aggregate line per active display with event count, actual layer updates, handler mean/max, count over 4ms, and event-age mean/max/count over 20ms. No pixels or coordinates are recorded. This is not GPU presentation latency.
+
+Optional local A/B probes (quit DeskCat before changing; relaunch, move for several seconds and cancel):
+```sh
+defaults write com.local.keycat capture.hoverProbe -string no-guides
+defaults write com.local.keycat capture.hoverProbe -string black-background
+defaults delete com.local.keycat capture.hoverProbe
+```
+Only the named diagnostic element changes; the default has full image and guides. Black-background is for testing only; cancel rather than capture. Compare each run against normal. If event age is high, investigate input/main-thread contention; if handler and age are low but visible lag remains, inspect Core Animation/WindowServer with Instruments. No local macOS compilation or visual performance measurements are available here.

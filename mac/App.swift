@@ -20,6 +20,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var eventTap: CFMachPort?
     var keyboardAllowed = true
     var pendingDelta = CGPoint.zero
+    var captureDistanceSamples: [DeskCatCaptureDistanceSample] = []
+    var lastCaptureInputFlush: TimeInterval = -100
     lazy var physicalMotion = DeskCatPhysicalMotion(defaults: defaults)
     var pointerDevice = "mouse"
     var pointerMouseAt: TimeInterval = -100
@@ -362,13 +364,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
+        if screenshots.isCapturing {
+            pendingDelta = .zero
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastCaptureInputFlush >= 1 {
+                lastCaptureInputFlush = now
+                flushCaptureInput()
+            }
+            return
+        }
         physicalMotion.setRecording(statusReports && !privacy && DeskCatFeatures.enabled(.pointerDistance))
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()
         let delta = pendingDelta
         pendingDelta = .zero
-        // Keep statistics and controller routing alive, defer cosmetic polling during capture.
-        guard !screenshots.isCapturing else { return }
         systemStateMonitor.poll()
         systemStateMonitor.pollMusicPlayback()
         pollMusicPresentation()

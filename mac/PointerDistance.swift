@@ -1,6 +1,24 @@
 import Cocoa
 
+struct DeskCatCaptureDistanceSample: Sendable {
+    let category: String
+    let name: String
+    let source: String
+    let timeMS: Int64
+    let count: Int64
+}
+
 extension AppDelegate {
+
+    func flushCaptureInput() {
+        if !captureDistanceSamples.isEmpty {
+            let samples = captureDistanceSamples
+            captureDistanceSamples.removeAll(keepingCapacity: true)
+            inputStatistics.recordCaptureDistances(samples)
+        }
+        flushPhysicalMotion(force: true)
+        _ = physicalMotion.animationCalls()
+    }
 
     private func recordDistance(
         category: String,
@@ -35,13 +53,18 @@ extension AppDelegate {
         while remaining > 0 {
             let count = min(remaining, 1000000)
 
-            inputStatistics.record(
-                category,
-                name,
-                source,
-                timeMS: timeMS,
-                count: count
-            )
+            if screenshots.isCapturing {
+                // Keep exact timestamp/count while deferring the SQLite queue submission.
+                captureDistanceSamples.append(DeskCatCaptureDistanceSample(category: category, name: name,
+                    source: source, timeMS: timeMS, count: count))
+                if captureDistanceSamples.count >= 512 {
+                    let samples = captureDistanceSamples
+                    captureDistanceSamples.removeAll(keepingCapacity: true)
+                    inputStatistics.recordCaptureDistances(samples)
+                }
+            } else {
+                inputStatistics.record(category, name, source, timeMS: timeMS, count: count)
+            }
 
             remaining -= count
         }

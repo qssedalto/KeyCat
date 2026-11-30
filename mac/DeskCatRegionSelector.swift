@@ -11,6 +11,8 @@ final class DeskCatRegionSelector {
     private var screenObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
     private var cursorHidden = false
+    private var previousMouseCoalescing: Bool?
+    var diagnostics: ((String) -> Void)?
 
     init(frames: [DeskCatFrozenScreen], completion: @escaping (CGImage?) -> Void) {
         self.frames = frames
@@ -41,25 +43,17 @@ final class DeskCatRegionSelector {
             view.autoresizingMask = [.width, .height]
             view.cancel = { [weak self] in self?.cancel() }
             view.selected = { [weak self] rect in self?.finish(frozen.crop(rect)) }
-            // The frozen image is composited once, underneath a transparent selection layer.
-            // Moving the pointer must not repaint the full-resolution screenshot.
-            let root = NSView(frame: view.frame)
-            root.wantsLayer = true
-            let background = NSView(frame: root.bounds)
-            background.autoresizingMask = [.width, .height]
-            background.wantsLayer = true
-            root.addSubview(background)
-            view.installBackground(in: background)
-            view.wantsLayer = true
-            view.layerContentsRedrawPolicy = .onSetNeedsDisplay
-            root.addSubview(view)
-            view.installSelectionLayers()
-            panel.contentView = root
+            // Use a single opaque layer-hosting view. AppKit does not own or
+            // redraw any of our screenshot, cursor or selection layers.
+            view.installCanvas()
+            panel.contentView = view
             panel.initialFirstResponder = view
             panels.append(panel)
         }
         guard !panels.isEmpty else { cancel(); return }
         // All snapshots have been captured before any overlay becomes visible.
+        previousMouseCoalescing = NSEvent.isMouseCoalescingEnabled
+        NSEvent.isMouseCoalescingEnabled = true
         NSCursor.hide()
         cursorHidden = true
         for panel in panels { panel.orderFrontRegardless() }
@@ -92,16 +86,20 @@ final class DeskCatRegionSelector {
         screenObserver = nil
         for token in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         workspaceObservers.removeAll()
+        var timings: [String] = []
         for panel in panels {
-            (panel.initialFirstResponder as? DeskCatSelectionView)?.reportHoverTiming()
+            if let timing = (panel.initialFirstResponder as? DeskCatSelectionView)?.hoverTiming() { timings.append(timing) }
             panel.orderOut(nil); panel.close()
         }
+        if let previousMouseCoalescing { NSEvent.isMouseCoalescingEnabled = previousMouseCoalescing }
+        previousMouseCoalescing = nil
         panels.removeAll()
         if cursorHidden {
             NSCursor.unhide()
             cursorHidden = false
         }
         NSCursor.arrow.set()
+        for timing in timings { diagnostics?(timing) }
         done(image)
     }
 }
@@ -115,7 +113,14 @@ private final class DeskCatSelectionPanel: NSPanel {
 @MainActor
 private final class DeskCatSelectionView: NSView {
     private let frozen: DeskCatFrozenScreen
+    private let canvasLayer = CALayer()
     private let imageLayer = CALayer()
+    private let hoverProbe = UserDefaults.standard.string(forKey: "capture.hoverProbe") ?? "normal"
+    private var showGuides: Bool { hoverProbe != "no-guides" }
+    private var hoverEvents = 0
+    private var lateEvents = 0
+    private var hoverEventAgeSumMS = 0.0
+    private var hoverHandlerOver4MS = 0
     // Thin, pre-rendered bitmaps. Never rasterize a display-wide dashed path on mouse movement.
     private let horizontalGuide = CALayer()
     private let verticalGuide = CALayer()
@@ -168,7 +173,7 @@ private final class DeskCatSelectionView: NSView {
         super.init(frame: frame)
     }
     required init?(coder: NSCoder) { nil }
-    override var isOpaque: Bool { false }
+    override var isOpaque: Bool { true }
     override var acceptsFirstResponder: Bool { true }
 
     // All screenshot modes use the same custom black-and-white crosshair.
@@ -179,16 +184,24 @@ private final class DeskCatSelectionView: NSView {
             !(precisionEnabled && modifiers.contains(.command))
     }
 
-    func reportHoverTiming() {
-        guard hoverSamples > 0 else { return }
-        NSLog("%@", String(format: "DeskCat capture hover: %d updates, handler mean %.3f ms, max %.3f ms, event age max %.3f ms (not presentation latency)",
-                             hoverSamples, hoverTotalMS / Double(hoverSamples), hoverMaxMS, hoverEventAgeMaxMS))
+    func hoverTiming() -> String? {
+        guard hoverEvents > 0 else { return nil }
+        return String(format: "capture hover [%@] display=%u pixels=%dx%d events=%d updates=%d handler mean=%.3fms max=%.3fms over4ms=%d event age mean=%.3fms max=%.3fms over20ms=%d (not presentation latency)",
+                      hoverProbe, frozen.displayID, frozen.image.width, frozen.image.height,
+                      hoverEvents, hoverSamples, hoverTotalMS / Double(max(1, hoverSamples)),
+                      hoverMaxMS, hoverHandlerOver4MS, hoverEventAgeSumMS / Double(hoverEvents),
+                      hoverEventAgeMaxMS, lateEvents)
     }
 
     // Fast path: ordinary hover updates only the three existing layer positions.
     // No screenshot, path construction, layout, timer, or magnifier sampling.
     private func updatePlainHover(_ event: NSEvent) {
         let began = ProcessInfo.processInfo.systemUptime
+        let age = max(0, (began - event.timestamp) * 1000)
+        hoverEvents += 1
+        hoverEventAgeSumMS += age
+        hoverEventAgeMaxMS = max(hoverEventAgeMaxMS, age)
+        if age > 20 { lateEvents += 1 }
         guard let window else { return }
         let location = NSEvent.mouseLocation
         guard window.frame.contains(location) else { return }
@@ -200,16 +213,18 @@ private final class DeskCatSelectionView: NSView {
         let raw = viewPoint(fromPixel: p)
         let point = CGPoint(x: (raw.x * backingScale).rounded() / backingScale,
                             y: (raw.y * backingScale).rounded() / backingScale)
-        guard point != lastPoint || !lastGuidesVisible || crosshair.isHidden else { return }
+        guard point != lastPoint || lastGuidesVisible != showGuides || crosshair.isHidden else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        if !lastGuidesVisible {
-            horizontalGuide.isHidden = false
-            verticalGuide.isHidden = false
-            lastGuidesVisible = true
+        if lastGuidesVisible != showGuides {
+            horizontalGuide.isHidden = !showGuides
+            verticalGuide.isHidden = !showGuides
+            lastGuidesVisible = showGuides
         }
-        horizontalGuide.position = CGPoint(x: bounds.minX, y: point.y - 0.5)
-        verticalGuide.position = CGPoint(x: point.x - 0.5, y: bounds.minY)
+        if showGuides {
+            horizontalGuide.position = CGPoint(x: bounds.minX, y: point.y - 0.5)
+            verticalGuide.position = CGPoint(x: point.x - 0.5, y: bounds.minY)
+        }
         crosshair.position = point
         if crosshair.isHidden { crosshair.isHidden = false }
         lastPoint = point
@@ -218,7 +233,7 @@ private final class DeskCatSelectionView: NSView {
         hoverSamples += 1
         hoverTotalMS += elapsed
         hoverMaxMS = max(hoverMaxMS, elapsed)
-        hoverEventAgeMaxMS = max(hoverEventAgeMaxMS, max(0, (began - event.timestamp) * 1000))
+        if elapsed > 4 { hoverHandlerOver4MS += 1 }
     }
 
     // Allocate O(display width + display height) pixels, once per geometry.
@@ -249,16 +264,27 @@ private final class DeskCatSelectionView: NSView {
         return ctx.makeImage()
     }
 
-    func installBackground(in host: NSView) {
-        guard let backing = host.layer else { return }
-        backing.masksToBounds = true
+    func installCanvas() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        canvasLayer.frame = bounds
+        canvasLayer.contentsScale = backingScale
+        canvasLayer.isOpaque = true
+        canvasLayer.backgroundColor = NSColor.black.cgColor
+        canvasLayer.masksToBounds = true
+        // Layer-hosting requires assigning the root layer BEFORE wantsLayer.
+        layer = canvasLayer
+        wantsLayer = true
         imageLayer.contents = frozen.image
         imageLayer.contentsGravity = .resize
         imageLayer.contentsScale = backingScale
         imageLayer.minificationFilter = .linear
         imageLayer.magnificationFilter = .linear
-        backing.addSublayer(imageLayer)
+        imageLayer.isHidden = hoverProbe == "black-background"
+        canvasLayer.addSublayer(imageLayer)
         syncBackground()
+        installSelectionLayers()
+        CATransaction.commit()
     }
 
     func installSelectionLayers() {
@@ -366,7 +392,7 @@ private final class DeskCatSelectionView: NSView {
                     ? rect.insetBy(dx: inset, dy: inset) : rect
             }
         }
-        let guidesVisible = pointer != nil && anchor == nil
+        let guidesVisible = showGuides && pointer != nil && anchor == nil
         if guidesVisible != lastGuidesVisible {
             for guide in [horizontalGuide, verticalGuide] { guide.isHidden = !guidesVisible }
             lastGuidesVisible = guidesVisible
@@ -410,8 +436,14 @@ private final class DeskCatSelectionView: NSView {
 
     override func layout() {
         super.layout()
+        // The fixed fullscreen canvas never needs layout on pointer movement.
+        guard guideBounds != bounds else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        canvasLayer.frame = bounds
         syncBackground()
         refreshSelectionLayers()
+        CATransaction.commit()
     }
 
     override func resetCursorRects() {
@@ -426,7 +458,7 @@ private final class DeskCatSelectionView: NSView {
     override func updateTrackingAreas() {
         if let tracking { removeTrackingArea(tracking) }
         let area = NSTrackingArea(rect: .zero,
-            options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited, .cursorUpdate],
+            options: [.activeAlways, .inVisibleRect, .mouseMoved, .mouseEnteredAndExited],
             owner: self, userInfo: nil)
         addTrackingArea(area)
         tracking = area
