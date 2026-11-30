@@ -1,13 +1,13 @@
 # Optional feature policy API
 
-The Swift enum `DeskCatFeature` defines 70 persistent policy switches. Existing behavior is the default (all policy gates allow the feature). Existing opt-in settings, privacy and macOS permissions remain mandatory. No new UI is included.
+The Swift enum `DeskCatFeature` defines 70 persistent policy switches. Existing behavior is the default (all policy gates allow the feature). Existing opt-in settings, privacy and macOS permissions remain mandatory. The statistics window includes a ninth tab (可选功能), with collapsed categories and native WebKit switch controls.
 
 - Native: `app.setOptionalFeature(.capture, enabled: false)` on the main actor; `app.optionalFeatureSnapshot()` returns id, configured, allowed, dependency. Allowed describes policy, not permission or runtime health.
 - Future local stats WebKit bridge: send `{features:{action:"status"}}` or `{features:{action:"set",id:"capture",enabled:false}}` over the existing message channel. Optional callback `window.initOptionalFeatures(snapshot)`.
 - Parent gates preserve child settings, and disabling never deletes statistics or existing unsaved cards.
 - Built-in Focus/DND, achievements and installation/maintenance are deliberately excluded. The customFocus gate suppresses feedback only for positively identified non-Apple modes; unresolved generic focus state retains existing behavior. Shared input hooks remain installed for basic animation; policy gates suppress specific extension outputs rather than replacing the original input stack. Disabling statistics stops new metric writes, not access to old data; queries have a separate gate.
 - OCR jobs, clipboard/database transactions and backup writes already in flight may complete safely. System permissions are never granted by this API. Screenshot capture and its card output form one workflow.
-- The original menu and HTML are unchanged. Existing opt-in controls may still show their stored preferences even when a parent policy gate disallows the operation; a future management UI should display both states.
+- The original menu and eight existing tabs remain intact; the new tab uses the existing local WebKit bridge. Existing opt-in controls may still show their stored preferences even when a parent policy gate disallows the operation; a future management UI should display both states.
 - Original-history reads remain available. The clipboardMirror gate controls original-file mirror export, not the durable SQLite file archive required for recopy. The cardZoom gate controls gesture zoom, not AppKit's native window resizing. Page layout, navigation, and individual history filter widgets will be wired by the later UI work.
 - Internal consistency checks, collision protection, archive integrity, file format preservation and backup merge semantics are not optional safety switches. No Windows or controller branch changes.
 

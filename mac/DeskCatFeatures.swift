@@ -240,5 +240,46 @@ extension AppDelegate {
         return true
     }
 
-    func optionalFeatureSnapshot() -> [[String: Any]] { DeskCatFeatures.snapshot() }
+    func optionalFeatureSnapshot() -> [[String: Any]] {
+        DeskCatFeatures.snapshot().map { item in
+            var result = item
+            guard let raw = item["id"] as? String, let id = DeskCatFeature(rawValue: raw) else { return result }
+            let note: String?
+            switch id {
+            case .clipboardHistory, .clipboardText, .clipboardFiles, .clipboardImages:
+                let key: String
+                switch id {
+                case .clipboardText: key = "deskcatClipboardHistoryText"
+                case .clipboardFiles: key = "deskcatClipboardHistoryFiles"
+                case .clipboardImages: key = "deskcatClipboardHistoryImages"
+                default: key = "deskcatClipboardHistoryEnabled"
+                }
+                note = !defaults.bool(forKey: "deskcatClipboardHistoryEnabled") || !defaults.bool(forKey: key)
+                    ? "需在「剪贴板」页面启用对应保存授权" : nil
+            case .autoBackup:
+                note = defaults.data(forKey: "deskcatArchiveFolderBookmark") == nil
+                    ? "需在「备份」页面选择目录" : (!defaults.bool(forKey: "deskcatArchiveAutomatic") ? "需在「备份」页面启用自动备份" : nil)
+            case .backup:
+                note = defaults.data(forKey: "deskcatArchiveFolderBookmark") == nil ? "需在「备份」页面选择目录" : nil
+            case .screenshotOrganizer:
+                note = defaults.bool(forKey: "imageOrganizer.screenshots") ? nil : "需在菜单栏「iCloud 图片整理」中启用并授权"
+            case .cameraOrganizer:
+                note = defaults.bool(forKey: "imageOrganizer.camera") ? nil : "需在菜单栏「iCloud 图片整理」中启用并授权"
+            case .musicAudio:
+                note = musicAudioEnabled ? nil : "需在菜单栏启用实时系统音频节拍检测"
+            case .musicPose, .musicPlayback:
+                note = musicMode == "off" ? "听歌模式当前关闭；可在菜单栏设置" : nil
+            case .captureShortcut:
+                note = (defaults.object(forKey: "capture.fnF3.enabled") as? Bool ?? true) ? nil : "菜单栏的截图快捷键设置当前关闭"
+            case .captureSound:
+                note = (defaults.object(forKey: "capture.completionSound") as? Bool ?? true) ? nil : "菜单栏的截图提示音设置当前关闭"
+            case .cardClickThrough:
+                note = defaults.bool(forKey: "capture.clickThrough") ? nil : "当前鼠标穿透设置关闭"
+            default:
+                note = nil
+            }
+            if let note { result["preferenceNote"] = note }
+            return result
+        }
+    }
 }

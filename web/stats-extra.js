@@ -99,6 +99,7 @@ function queryRange() {
 }
 
 function requestStats() {
+  if (inputPage === 'features') { window.requestOptionalFeatures?.(); return; }
   if (['achievements', 'clipboard', 'backup'].includes(inputPage)) {
     requestArchivePage(inputPage);
     return;
@@ -114,11 +115,15 @@ function requestStats() {
 
 function switchPage(page) {
   inputPage = page;
+  $stats('optionalFeatures').hidden = page !== 'features';
+  $stats('inputDashboard').hidden = page === 'features';
+  $stats('statisticsNotice').textContent = '';
 
   $stats('legacyToday').hidden = page !== 'today';
   $stats('rangeControls').hidden =
     !['history', 'input', 'apps'].includes(page);
 
+  $stats('save').hidden = page === 'features';
   $stats('save').disabled = !['today', 'history', 'input'].includes(page);
 
   for (const b of $stats('statsTabs').querySelectorAll('button')) {
@@ -888,7 +893,7 @@ function renderInputStats() {
 }
 
 window.initInputStats = result => {
-  if (['achievements', 'clipboard', 'backup'].includes(inputPage)) return;
+  if (['achievements', 'clipboard', 'backup', 'features'].includes(inputPage)) return;
   if (!result || result.range !== queryRange()) return;
 
   inputData = result;

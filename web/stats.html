@@ -213,6 +213,7 @@
       display: none !important;
   }
 </style>
+<link rel="stylesheet" href="stats-features.css">
 </head>
 <body>
 <div class="stats-tabs" id="statsTabs">
@@ -224,6 +225,7 @@
   <button data-page="achievements">成就</button>
   <button data-page="clipboard">剪贴板</button>
   <button data-page="backup">备份</button>
+  <button data-page="features">可选功能</button>
 </div>
 
 <div id="rangeControls" class="card" hidden>
@@ -271,6 +273,7 @@
 </div>
 </section>
 <section id="inputDashboard"></section>
+<section id="optionalFeatures" hidden aria-labelledby="optionalFeaturesTitle"></section>
 <div class="hint" id="statisticsNotice"></div>
 
 <div class="bar">
@@ -434,5 +437,6 @@ if (new URLSearchParams(location.search).has('demo')) {
 <script src="stats-archive.js"></script>
 <script src="stats-precise.js"></script>
 <script src="stats-fish.js"></script>
+<script src="stats-features.js"></script>
 </body>
 </html>
