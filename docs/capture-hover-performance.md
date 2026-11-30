@@ -20,3 +20,9 @@ defaults write com.local.keycat capture.hoverProbe -string black-background
 defaults delete com.local.keycat capture.hoverProbe
 ```
 Only the named diagnostic element changes; the default has full image and guides. Black-background is for testing only; cancel rather than capture. Compare each run against normal. If event age is high, investigate input/main-thread contention; if handler and age are low but visible lag remains, inspect Core Animation/WindowServer with Instruments. No local macOS compilation or visual performance measurements are available here.
+
+## Cursor isolation revision
+
+The advanced selector temporarily becomes an activating panel and requests foreground activation. It uses one balanced CGDisplayHideCursor / CGDisplayShowCursor pair; if hide returns an error, it instead balances one NSCursor.hide / unhide pair. There is no transparent NSCursor image, cursor rect or repeated cursor.set on motion. On loss of activation, capture cancels; normal completion restores the previously foreground application only if DeskCat is still active. No system accessibility setting or private API is modified. Cursor result/activation state are logged. This does not guarantee the system shake animation cannot appear; verify on macOS.
+
+The black/white center cross is now a single cached 23-point image in one layer, preserving the 21-point bars. The independent A/B probe `defaults write com.local.keycat capture.hoverProbe -string no-crosshair` keeps full background and guides, but omits the center marker. Delete the key and restart to return to normal. Neither this probe nor the bitmap establishes GPU presentation latency. The user's observations (both earlier probes lagged, guides without center marker were smooth, system shake cursor appeared) motivate the changes, not a proven causal diagnosis.

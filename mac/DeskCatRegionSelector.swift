@@ -10,7 +10,10 @@ final class DeskCatRegionSelector {
     private var completion: ((CGImage?) -> Void)?
     private var screenObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var cursorHidden = false
+    private enum CursorHide { case coreGraphics, appKit }
+    private var cursorHide: CursorHide?
+    private var priorApplication: NSRunningApplication?
+    private var activationObserver: NSObjectProtocol?
     private var previousMouseCoalescing: Bool?
     var diagnostics: ((String) -> Void)?
 
@@ -27,7 +30,7 @@ final class DeskCatRegionSelector {
                 ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == frozen.displayID
             }), screen.frame == frozen.frame else { cancel(); return }
             let panel = DeskCatSelectionPanel(contentRect: screen.frame,
-                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                styleMask: [.borderless], backing: .buffered, defer: false)
             panel.setFrame(screen.frame, display: false)
             panel.isReleasedWhenClosed = false
             panel.isOpaque = true
@@ -36,6 +39,7 @@ final class DeskCatRegionSelector {
             panel.level = .screenSaver
             panel.hidesOnDeactivate = false
             panel.acceptsMouseMovedEvents = true
+            panel.disableCursorRects()
             panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
 
             let view = DeskCatSelectionView(frame: NSRect(origin: .zero, size: screen.frame.size),
@@ -54,15 +58,33 @@ final class DeskCatRegionSelector {
         // All snapshots have been captured before any overlay becomes visible.
         previousMouseCoalescing = NSEvent.isMouseCoalescingEnabled
         NSEvent.isMouseCoalescingEnabled = true
-        NSCursor.hide()
-        cursorHidden = true
+        // Core Graphics cursor visibility normally requires the foreground app.
+        // The capture window is deliberately activating for this session only.
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
+            priorApplication = front
+        }
+        NSApp.activate(ignoringOtherApps: true)
         for panel in panels { panel.orderFrontRegardless() }
         let pointer = NSEvent.mouseLocation
         let active = panels.first { $0.frame.contains(pointer) } ?? panels[0]
         active.makeKeyAndOrderFront(nil)
+        let result = CGDisplayHideCursor(CGMainDisplayID())
+        if result == .success {
+            cursorHide = .coreGraphics
+        } else {
+            NSCursor.hide()
+            cursorHide = .appKit
+        }
+        diagnostics?("capture cursor: hide=\(result.rawValue) path=\(cursorHide == .coreGraphics ? "CoreGraphics" : "AppKit") appActive=\(NSApp.isActive)")
         if let view = active.initialFirstResponder as? DeskCatSelectionView {
             active.makeFirstResponder(view)
             view.enter(at: active.convertPoint(fromScreen: pointer))
+        }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didResignActiveNotification, object: NSApp, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.cancel() }
         }
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
@@ -84,6 +106,20 @@ final class DeskCatRegionSelector {
         completion = nil
         if let screenObserver { NotificationCenter.default.removeObserver(screenObserver) }
         screenObserver = nil
+        if let activationObserver { NotificationCenter.default.removeObserver(activationObserver) }
+        activationObserver = nil
+        // Balance exactly the hide operation owned by this session, before
+        // closing or yielding foreground ownership. Never change accessibility preferences.
+        switch cursorHide {
+        case .coreGraphics:
+            let result = CGDisplayShowCursor(CGMainDisplayID())
+            diagnostics?("capture cursor: show=\(result.rawValue)")
+        case .appKit:
+            NSCursor.unhide()
+        case nil:
+            break
+        }
+        cursorHide = nil
         for token in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         workspaceObservers.removeAll()
         var timings: [String] = []
@@ -94,11 +130,10 @@ final class DeskCatRegionSelector {
         if let previousMouseCoalescing { NSEvent.isMouseCoalescingEnabled = previousMouseCoalescing }
         previousMouseCoalescing = nil
         panels.removeAll()
-        if cursorHidden {
-            NSCursor.unhide()
-            cursorHidden = false
+        if NSApp.isActive, let priorApplication, !priorApplication.isTerminated {
+            _ = priorApplication.activate(options: [])
         }
-        NSCursor.arrow.set()
+        priorApplication = nil
         for timing in timings { diagnostics?(timing) }
         done(image)
     }
@@ -117,6 +152,7 @@ private final class DeskCatSelectionView: NSView {
     private let imageLayer = CALayer()
     private let hoverProbe = UserDefaults.standard.string(forKey: "capture.hoverProbe") ?? "normal"
     private var showGuides: Bool { hoverProbe != "no-guides" }
+    private var showCrosshair: Bool { hoverProbe != "no-crosshair" }
     private var hoverEvents = 0
     private var lateEvents = 0
     private var hoverEventAgeSumMS = 0.0
@@ -148,11 +184,6 @@ private final class DeskCatSelectionView: NSView {
     private var magnifierEnabled = true
     private var magnifierGridSize = CGSize.zero
     private let backingScale: CGFloat
-    private static let invisibleCursor = NSCursor(
-        image: NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
-            NSGraphicsContext.current?.cgContext.clear(rect)
-            return true
-        }, hotSpot: .zero)
     private var tracking: NSTrackingArea?
     private var pointer: CGPoint?
     private var lastPhysical: CGPoint?
@@ -213,7 +244,7 @@ private final class DeskCatSelectionView: NSView {
         let raw = viewPoint(fromPixel: p)
         let point = CGPoint(x: (raw.x * backingScale).rounded() / backingScale,
                             y: (raw.y * backingScale).rounded() / backingScale)
-        guard point != lastPoint || lastGuidesVisible != showGuides || crosshair.isHidden else { return }
+        guard point != lastPoint || lastGuidesVisible != showGuides || crosshair.isHidden == showCrosshair else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if lastGuidesVisible != showGuides {
@@ -225,8 +256,8 @@ private final class DeskCatSelectionView: NSView {
             horizontalGuide.position = CGPoint(x: bounds.minX, y: point.y - 0.5)
             verticalGuide.position = CGPoint(x: point.x - 0.5, y: bounds.minY)
         }
-        crosshair.position = point
-        if crosshair.isHidden { crosshair.isHidden = false }
+        if showCrosshair { crosshair.position = point }
+        if crosshair.isHidden == showCrosshair { crosshair.isHidden = !showCrosshair }
         lastPoint = point
         CATransaction.commit()
         let elapsed = (ProcessInfo.processInfo.systemUptime - began) * 1000
@@ -262,6 +293,22 @@ private final class DeskCatSelectionView: NSView {
             }
         }
         return ctx.makeImage()
+    }
+
+    private func makeCrosshairImage(size: CGFloat) -> CGImage? {
+        let n = max(1, Int((size * backingScale).rounded()))
+        guard let context = CGContext(data: nil, width: n, height: n,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.scaleBy(x: backingScale, y: backingScale)
+        context.setShouldAntialias(false)
+        let bars = [CGRect(x: 1, y: 11, width: 21, height: 1),
+                    CGRect(x: 11, y: 1, width: 1, height: 21)]
+        context.setFillColor(gray: 1, alpha: 0.65)
+        for rect in bars { context.fill(rect.insetBy(dx: -0.5, dy: -0.5)) }
+        context.setFillColor(gray: 0, alpha: 1)
+        for rect in bars { context.fill(rect) }
+        return context.makeImage()
     }
 
     func installCanvas() {
@@ -306,21 +353,15 @@ private final class DeskCatSelectionView: NSView {
             guide.minificationFilter = .nearest
             guide.magnificationFilter = .nearest
         }
-        crosshair.bounds = CGRect(x: 0, y: 0, width: 21, height: 21)
-        let bars = [CGRect(x: 0, y: 10, width: 21, height: 1),
-                    CGRect(x: 10, y: 0, width: 1, height: 21)]
-        for rect in bars {
-            let halo = CALayer()
-            halo.frame = rect.insetBy(dx: -0.5, dy: -0.5)
-            halo.backgroundColor = NSColor.white.withAlphaComponent(0.65).cgColor
-            crosshair.addSublayer(halo)
-        }
-        for rect in bars {
-            let bar = CALayer()
-            bar.frame = rect
-            bar.backgroundColor = NSColor.black.cgColor
-            crosshair.addSublayer(bar)
-        }
+        // Same black/white crosshair appearance, but one immutable bitmap
+        // rather than a moving container with four independently composited bars.
+        let size = CGFloat(23)
+        crosshair.bounds = CGRect(x: 0, y: 0, width: size, height: size)
+        crosshair.contents = makeCrosshairImage(size: size)
+        crosshair.contentsGravity = .resize
+        crosshair.minificationFilter = .nearest
+        crosshair.magnificationFilter = .nearest
+        crosshair.actions = ["position": NSNull(), "bounds": NSNull(), "hidden": NSNull(), "contents": NSNull()]
         let overlays: [CALayer] = [dimLayer, darkBorder, lightBorder,
                                     horizontalGuide, verticalGuide, crosshair, magnifierLayer]
         for sub in overlays {
@@ -407,9 +448,9 @@ private final class DeskCatSelectionView: NSView {
                     horizontalGuide.position = CGPoint(x: bounds.minX, y: point.y - 0.5)
                     verticalGuide.position = CGPoint(x: point.x - 0.5, y: bounds.minY)
                 }
-                crosshair.position = point
+                if showCrosshair { crosshair.position = point }
             }
-            if crosshair.isHidden { crosshair.isHidden = false }
+            if crosshair.isHidden == showCrosshair { crosshair.isHidden = !showCrosshair }
             if magnifierEnabled && modifiers.contains(.option) { updateMagnifier(at: p, near: raw) }
             else { hideMagnifier() }
         } else {
@@ -446,10 +487,6 @@ private final class DeskCatSelectionView: NSView {
         CATransaction.commit()
     }
 
-    override func resetCursorRects() {
-        super.resetCursorRects()
-        addCursorRect(bounds, cursor: Self.invisibleCursor)
-    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var px: CGFloat { viewport.width / max(1, bounds.width) }
@@ -488,7 +525,6 @@ private final class DeskCatSelectionView: NSView {
         modifiers = NSEvent.modifierFlags
         lastPhysical = point
         if anchor == nil { virtualPointer = false; pointer = source(point) }
-        Self.invisibleCursor.set()
         requestSelectionRefresh()
     }
 
@@ -583,7 +619,6 @@ private final class DeskCatSelectionView: NSView {
         window?.makeFirstResponder(self)
         enter(at: convert(event.locationInWindow, from: nil))
     }
-    override func cursorUpdate(with event: NSEvent) { Self.invisibleCursor.set() }
     override func mouseMoved(with event: NSEvent) {
         if absoluteHover, modifiers == event.modifierFlags,
            !modifiers.contains(.option), magnifierLayer.isHidden {
