@@ -169,6 +169,7 @@ function showRecentEvents(parent){
   const scroll=el('div',undefined,'event-scroll');const header=el('div',undefined,'event-row header');for(const h of ['时间（本地）','分类','事件','次数'])header.append(el('span',h));scroll.append(header);
   for(const row of inputData.recent||[]){const item=el('div',undefined,'event-row');const tm=el('span',formatExactTime(row.time_ms,row.precision_ms));const label=el('span',displayInputName(row),'event-label');label.title=`${row.source} · 精度 ${row.precision_ms} ms`;item.append(tm,el('span',categoryLabels[row.category]||row.category),label,el('span',Number(row.count).toLocaleString()));scroll.append(item);}
   if(!(inputData.recent||[]).length)scroll.append(el('p','没有记录','hint'));
+  if(inputData.recent_truncated)scroll.append(el('p','仅展示最新 1,000 条事件；完整原始记录仍保留，可缩短日期范围或导出 CSV。','hint'));
   node.append(scroll);parent.append(node);
 }
 const originalDetails=showDetails;
