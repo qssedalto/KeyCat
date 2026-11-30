@@ -24,6 +24,8 @@
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>DeskCat 仅在您启用媒体状态检测后读取正在运行的播放器的播放或暂停状态。</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>仅在主动开启实时节拍检测时分析系统声音的节拍和速度，不录制或保存音频。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

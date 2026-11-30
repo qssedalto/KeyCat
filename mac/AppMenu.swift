@@ -59,6 +59,25 @@ extension AppDelegate {
     func buildMenu(_ menu: NSMenu) {
         menu.addItem(toggle(pomodoro ? "结束番茄钟" : "开始番茄钟", pomodoro) { $0.pomodoro.toggle() })
         menu.addItem(item("今日小结…") { $0.stats.show() })
+        menu.addItem(group("音乐与律动", [
+            submenu("听歌模式", [("自动检测播放器", "auto"), ("手动开启（无需播放器识别）", "on"), ("关闭", "off")],
+                    selected: musicMode) { $0.musicMode = $1 },
+            note(musicPresentationPlaying ? "听歌已开启 · 空闲 5 秒收起外设" : "听歌未开启"),
+            toggle("实时系统音频节拍检测（需授权）", musicAudioEnabled) {
+                if $0.musicMode == "off" { $0.musicMode = "on" }
+                $0.setMusicAudio(!$0.musicAudioEnabled)
+            },
+            note(musicBeatMonitor.status),
+            note("当前 BPM：\(Int(musicEffectiveBPM.rounded()))" +
+                (musicAudioEnabled && musicBeatMonitor.bpm > 0 ? "（音频估计）" : "（手动节奏）")),
+            submenu("手动 BPM", [("60 BPM",60),("80 BPM",80),("100 BPM",100),("120 BPM",120),
+                ("128 BPM",128),("140 BPM",140),("160 BPM",160),("180 BPM",180),("200 BPM",200)],
+                selected: musicManualBPM) { $0.setMusicAudio(false); $0.musicManualBPM = $1 },
+            item("跟着歌曲点拍（连续点至少 3 次）") { $0.tapMusicTempo() },
+            toggle("允许读取播放器状态（Apple Events）", defaults.bool(forKey: "systemMediaAutomation")) {
+                $0.defaults.set(!$0.defaults.bool(forKey: "systemMediaAutomation"), forKey: "systemMediaAutomation")
+            }
+        ]))
         menu.addItem(item("拍一张动图（3 秒）") { $0.main.js("cat.record(3)") })
         menu.addItem(group("截图与悬浮卡片", [
             item("局部截图（Fn + F3）") { $0.screenshots.capture() },

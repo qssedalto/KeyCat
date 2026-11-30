@@ -15,6 +15,7 @@
   const S = {
     lastInput: now(), lastKey: -100, lastMouse: -100, mouseDown: false,
     musicPlaying: false, musicListening: false, lastDeskInput: now(), deskKeys: new Set(), deskMouseDown: false,
+    nativeMusicIdle: null, nativeMusicHeld: false, nativeMusicAt: -100, musicBPM: 120, musicPhase: 0, musicPhaseAt: now(),
     cursor: null, cursorSeen: -100, petting: false, petUntil: 0, petX: 0,
     sleep: 0, asleep: false, wakeAt: -100, nextBlink: now() + 3, nextZ: 0,
     rub: 0, busyUntil: now() + 2, lastPaw: 'R', hit: 'none',
@@ -267,6 +268,7 @@
 
   // Music is a presentation state, never a reason to disable input or statistics.
   const MUSIC_IDLE = 5;
+  function beatPhase(t) { return S.musicPhase + (t - S.musicPhaseAt) * S.musicBPM / 60; }
   function applyDeskVisibility() {
     const hidden = false || S.musicListening;
     keyboard.group.visible = !hidden && opts.role !== 'mouse';
@@ -306,9 +308,11 @@
     if (S.musicListening) setListening(false, t);
   }
   function updateMusicPose(t) {
+    const native = S.nativeMusicIdle !== null && t-S.nativeMusicAt < 1;
+    const idle = native ? Math.min(t-S.lastDeskInput, S.nativeMusicIdle + t-S.nativeMusicAt) : t-S.lastDeskInput;
+    const held = native ? S.nativeMusicHeld : (S.deskMouseDown || S.deskKeys.size || S.rawPadActive);
     const wanted = S.musicPlaying && !opts.privacy && !(false) &&
-      !S.deskMouseDown && !S.deskKeys.size && !S.rawPadActive && !S.petting &&
-      t - S.lastDeskInput >= MUSIC_IDLE;
+      !held && !S.petting && idle >= MUSIC_IDLE;
     setListening(wanted, t);
     if (wanted) {
       S.asleep = false;
@@ -2153,7 +2157,7 @@
     // Washing, it turns and tips its head down onto the paw.
     const licking = act && act.kind === 'groom' ? actEnv : 0;
     P.yaw.step(mix(lx * follow, huff, huffing) + petSide * 0.18 * S.rub + 0.14 * licking, dt);
-    let nod = S.musicListening ? 0.055 * Math.sin(t * 4.2) : 0;
+    let nod = S.musicListening ? 0.085 * Math.sin(beatPhase(t) * Math.PI * 2) : 0;
     if (act && act.kind === 'nod') nod = Math.sin(clamp(actU, 0, 1) * Math.PI * 2) * 0.22;
     if (sc && sc.kind === 'stretch') nod -= 0.12 * scEnv;
     if (licking) nod += (0.16 + 0.1 * lick(t)) * licking;
@@ -2171,7 +2175,7 @@
     roll2 += 0.2 * curious * (lx >= 0 ? -1 : 1);
     // Curled up, it rests its head over to one side.
     if (S.sleepPose === 'curl') roll2 += 0.35 * S.sleep;
-    if (S.musicListening) roll2 = 0.10 * Math.sin(t * 2.1);
+    if (S.musicListening) roll2 = 0.13 * Math.sin(beatPhase(t) * Math.PI);
     P.roll.step(roll2 - petSide * 0.12 * S.rub + 0.08 * S.sleep - 0.14 * licking, dt);
     // Lying, the head is put down where the pose rests it, tipped over onto its chin or cheek, its
     // face still turned to you; the neck runs into it from behind. Sitting it stays upright
@@ -2835,7 +2839,6 @@
       S.rawPadActive = !!active;
       S.rawPadSeen = true;
       if (!active) { if (was) { S.lastMouse = now() - 1.4; deskActivity(); } return; }
-      deskActivity();
       const oldX = K.trackpadProp.offset.x, oldZ = K.trackpadProp.offset.z;
       K.trackpadProp.setContact(x, y);
       if (S.pointerDevice !== 'trackpad') return;
@@ -2880,7 +2883,6 @@
     },
     // Canvas CSS pixels; may lie outside the canvas so the eyes keep following the pointer.
     cursor(x, y) {
-      if (S.cursor && (S.cursor.x !== x || S.cursor.y !== y)) deskActivity();
       if (!S.cursor || Math.abs(S.cursor.x - x) + Math.abs(S.cursor.y - y) > 3) S.cursorSeen = now();
       S.cursor = { x, y };
       S.busyUntil = Math.max(S.busyUntil, now() + 0.6);
@@ -2904,6 +2906,22 @@
       S.lastPetDown = t;
       if (S.nag) endNag('snooze', t);
       wake(t);
+    },
+    musicTempo(bpm, beat = false) {
+      if (!Number.isFinite(bpm) || bpm < 40 || bpm > 220) return;
+      const t = now(), phase = beatPhase(t);
+      // Retain phase when the tempo changes. Correct gradually toward the closest beat.
+      S.musicPhase = beat ? phase + 0.45 * (Math.round(phase) - phase) : phase;
+      S.musicPhaseAt = t; S.musicBPM = bpm;
+    },
+    musicIdle(seconds, held) {
+      const t = now();
+      if (!Number.isFinite(seconds)) return;
+      S.nativeMusicIdle = Math.max(0, seconds);
+      S.nativeMusicHeld = Boolean(held);
+      S.nativeMusicAt = t;
+      if (held || seconds < 0.25) deskActivity(t);
+      updateMusicPose(t);
     },
     musicPlaying(on) {
       const playing = Boolean(on) && !opts.privacy;
