@@ -79,6 +79,188 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var feedbackOverlay = DeskCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
     lazy var screenshots = DeskCatCaptureController(app: self)
+    private let nintendoController = NintendoControllerManager()
+    private let nintendoOJD = NintendoOJDSession()
+    private let nintendoRouter = NintendoInputRouter()
+    private(set) var nintendoInputSource = "waiting"
+    private var nintendoOJDSelected: Bool { nintendoInputSource != "native" }
+    var nintendoInputPreference: String {
+        get {
+            let value = defaults.string(forKey: "nintendoInputPreference") ?? "auto"
+            return ["auto", "native", "ojd"].contains(value) ? value : "auto"
+        }
+        set {
+            guard ["auto", "native", "ojd"].contains(newValue) else { return }
+            defaults.set(newValue, forKey: "nintendoInputPreference")
+            reconnectNintendoInput()
+        }
+    }
+    private func selectNintendoSource(_ source: String) {
+        guard source != nintendoInputSource else { return }
+        // Invalidate the old source before stopping it; no stale edges can be counted.
+        nintendoInputSource = source
+        nintendoController.allowActivation = false
+        nintendoController.stop()
+        nintendoOJD.stop()
+        nintendoGameKeyboard.releaseAll()
+        handleNintendoEvent(["kind":"disconnected"])
+        nintendoResult = source == "native" ? "原生 HID 观察中" :
+            source == "ojd" ? "OJD 只读观察；游戏输入与震动仍由 OJD 管理" :
+            "等待确认 OJD 状态；不会抢占手柄"
+        if source == "native" {
+            nintendoController.allowActivation = true
+            nintendoController.start()
+        }
+        settings.refreshController()
+    }
+    private func pollNintendoInput() {
+        guard statusReports else { return }
+        nintendoRouter.poll { [weak self] state in
+            guard let self else { return }
+            let source = NintendoInputRouter.source(preference: self.nintendoInputPreference, service: state)
+            self.selectNintendoSource(source)
+            if source == "ojd" { self.nintendoOJD.start() }
+        }
+    }
+    private(set) var nintendoConnected = false
+    private(set) var nintendoAxes = [0, 0, 0, 0]
+    private var nintendoGaming = false
+    private var nintendoLastGamePoll: TimeInterval = -100
+    private(set) var nintendoDiagnosticBusy = false
+    private(set) var nintendoResult = "USB 连接手柄后，使用任天堂直连启动 Steam。"
+    private(set) var nintendoPhysicalButtons = Set<String>()
+    private var steamDirectProcess: Process?
+    private let nintendoGameKeyboard = NintendoGameKeyboard()
+    private var nintendoKeyboardAxes = [0.0, 0.0, 0.0, 0.0]
+    var nintendoKeyboardCompatibility: Bool {
+        get { defaults.bool(forKey:"nintendoKeyboardCompatibility") }
+        set {
+            nintendoGameKeyboard.releaseAll()
+            defaults.set(newValue,forKey:"nintendoKeyboardCompatibility")
+            settings.refreshController()
+        }
+    }
+    var nintendoKeyboardSwapAB: Bool {
+        get { defaults.bool(forKey:"nintendoKeyboardSwapAB") }
+        set {
+            guard newValue != nintendoKeyboardSwapAB else { return }
+            nintendoGameKeyboard.releaseAll()
+            defaults.set(newValue,forKey:"nintendoKeyboardSwapAB")
+        }
+    }
+    var nintendoKeyboardSwapXY: Bool {
+        get { defaults.bool(forKey:"nintendoKeyboardSwapXY") }
+        set {
+            guard newValue != nintendoKeyboardSwapXY else { return }
+            nintendoGameKeyboard.releaseAll()
+            defaults.set(newValue,forKey:"nintendoKeyboardSwapXY")
+        }
+    }
+    var nintendoKeyboardPermission: Bool { NintendoGameKeyboard.permitted }
+    func requestNintendoKeyboardPermission() {
+        NintendoGameKeyboard.requestPermission()
+        settings.refreshController()
+    }
+    private func updateNintendoKeyboard() {
+        nintendoGameKeyboard.update(enabled:statusReports && nintendoKeyboardCompatibility && !privacy && !nintendoOJDSelected,
+            connected:nintendoConnected,buttons:nintendoPhysicalButtons,axes:nintendoKeyboardAxes,
+            swapAB:nintendoKeyboardSwapAB,swapXY:nintendoKeyboardSwapXY)
+    }
+
+    private func steamAlreadyRunning() -> Bool {
+        if steamDirectProcess?.isRunning == true { return true }
+        return NSWorkspace.shared.runningApplications.contains { app in
+            app.bundleIdentifier == "com.valvesoftware.steam" || app.executableURL?.lastPathComponent == "steam_osx"
+        }
+    }
+    func launchNintendoDirectSteam() {
+        guard !nintendoDiagnosticBusy else { return }
+        guard !nintendoOJDSelected else { nintendoResult="OJD 模式或状态未确认时请正常启动 Steam；确认 OJD 已退出后才可使用直连按钮。";settings.refreshController();return }
+        guard !steamAlreadyRunning() else {
+            nintendoResult = "Steam 已在运行。请先完全退出 Steam，再启动（完整 21 键映射需要启动时加载）。"
+            settings.refreshController()
+            return
+        }
+        let path = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/steam_osx")
+        guard FileManager.default.isExecutableFile(atPath:path.path) else {
+            nintendoResult = "未找到 Steam 客户端：\(path.path)"
+            settings.refreshController()
+            return
+        }
+        let process = Process()
+        process.executableURL = path
+        process.currentDirectoryURL = path.deletingLastPathComponent()
+        process.environment = NintendoSteamDirect.environment(base:ProcessInfo.processInfo.environment)
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            steamDirectProcess = process
+            nintendoResult = "已发起 Steam 任天堂直连启动，完整 21 键映射已传给本次进程。请检查 Steam 输入测试；不需要再导入映射。"
+        } catch { nintendoResult = "Steam 启动失败：\(error.localizedDescription)" }
+        settings.refreshController()
+    }
+    func reconnectNintendoInput() {
+        guard statusReports, !nintendoDiagnosticBusy else { return }
+        selectNintendoSource("waiting")
+        nintendoRouter.invalidate()
+        pollNintendoInput()
+    }
+    func runNintendoSwitch2TransportCheck() {
+        guard !nintendoDiagnosticBusy else { return }
+        nintendoDiagnosticBusy = true
+        nintendoResult = "正在检查 USB / HID 注册表…"
+        settings.refreshController()
+        let connected = nintendoConnected
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            let result = NintendoSwitch2Transport.inspect() +
+                "\n检查开始时 DeskCat 有效输入：\(connected ? "有" : "无")"
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.nintendoDiagnosticBusy = false
+                self.nintendoResult = result
+                self.settings.refreshController()
+            }
+        }
+    }
+    var nintendoGamePreference: String {
+        get { defaults.string(forKey: "nintendoGamePreference") ?? "auto" }
+        set {
+            defaults.set(newValue, forKey: "nintendoGamePreference")
+            pollNintendoGameMode(force: true)
+        }
+    }
+
+    var nintendoPosePreference: String {
+        get { defaults.string(forKey: "nintendoPosePreference") == "grip" ? "grip" : "float" }
+        set {
+            defaults.set(newValue == "grip" ? "grip" : "float", forKey: "nintendoPosePreference")
+            sendNintendoPose()
+        }
+    }
+
+    private func sendNintendoPose() {
+        js("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: {kind:'pose',value:'\(nintendoPosePreference)'}}))")
+    }
+
+    private func pollNintendoGameMode(force: Bool = false) {
+        guard statusReports else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard force || now - nintendoLastGamePoll >= 1 else { return }
+        nintendoLastGamePoll = now
+        // Native Steam games normally run as an app under steamapps/common.
+        // Steam itself is not a game; wrappers or nonstandard libraries can use manual mode.
+        let game = nintendoGamePreference == "on" ||
+            (nintendoConnected && nintendoGamePreference == "auto" && NSWorkspace.shared.runningApplications.contains { app in
+                guard app.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return false }
+                return [app.bundleURL, app.executableURL].compactMap { $0?.standardizedFileURL.path.lowercased() }
+                    .contains { $0.contains("/steamapps/common/") }
+            })
+        guard force || game != nintendoGaming else { return }
+        nintendoGaming = game
+        js("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: {kind:'gameMode',active:\(game)}}))")
+    }
 
     var scale: CGFloat {
         get { CGFloat(defaults.object(forKey: "catScale") as? Double ?? 0.9) }
@@ -153,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 physicalMotion.setRecording(statusReports && !newValue && DeskCatFeatures.enabled(.pointerDistance))
             }
             defaults.set(newValue, forKey: "privacy")
+            if newValue { nintendoGameKeyboard.releaseAll() }
         }
     }
     /// Clicks always pass through to the window underneath; the menu is then reached from the menu bar.
@@ -233,9 +416,84 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(t, forMode: .common)
         timer = t
         updater.start()
+        if statusReports { startNintendoController() }
+    }
+
+    private func startNintendoController() {
+        configureNintendoCallbacks()
+        nintendoController.allowActivation = false
+        pollNintendoInput()
+    }
+    private func configureNintendoCallbacks() {
+        nintendoController.onEvent = { [weak self] event in
+            guard let self, self.nintendoInputSource == "native" else { return }
+            self.handleNintendoEvent(event)
+        }
+        nintendoController.onButtonDown = { [weak self] name in
+            guard let self, self.nintendoInputSource == "native" else { return }
+            self.recordNintendoButton(name)
+        }
+        nintendoController.onDiagnostic = { message in
+            NSLog("DeskCat Nintendo: %@", message)
+        }
+        nintendoOJD.onEvent = { [weak self] event in
+            guard let self, self.nintendoInputSource == "ojd" else { return }
+            if event["kind"] as? String == "button", event["down"] as? Bool == true,
+               let name = event["name"] as? String, !self.nintendoPhysicalButtons.contains(name) {
+                self.recordNintendoButton(name)
+            }
+            self.handleNintendoEvent(event)
+        }
+        nintendoOJD.onStatus = { [weak self] message in
+            guard let self, self.nintendoInputSource == "ojd" else { return }
+            self.nintendoResult = message
+            self.settings.refreshController()
+            NSLog("DeskCat OJD: %@", message)
+        }
+        nintendoOJD.onEnd = { [weak self] in self?.settings.refreshController() }
+    }
+    private func recordNintendoButton(_ name: String) {
+        guard statusReports, !privacy else { return }
+        // Keep the existing statistics source so historical totals are continuous.
+        inputStatistics.record("controller_button", name, "nintendo_usb")
+    }
+    private func handleNintendoEvent(_ event: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: event),
+                  let json = String(data: data, encoding: .utf8) else { return }
+            self.js("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: \(json)}))")
+            if let kind = event["kind"] as? String {
+                if kind == "connected" || kind == "disconnected" {
+                    let connected = kind == "connected"
+                    if connected != self.nintendoConnected {
+                        self.nintendoConnected = connected
+                        if !connected {
+                            self.nintendoAxes = [0, 0, 0, 0]; self.nintendoKeyboardAxes = [0, 0, 0, 0]
+                            self.nintendoPhysicalButtons.removeAll(); self.nintendoGameKeyboard.releaseAll()
+                        }
+                        self.settings.refreshPhysicalButtons()
+                        NSLog("DeskCat Nintendo: %@", kind)
+                        self.pollNintendoGameMode(force: true)
+                    }
+                } else if kind == "snapshot", let buttons = event["buttons"] as? [String] {
+                    self.nintendoPhysicalButtons = Set(buttons)
+                    self.settings.refreshPhysicalButtons()
+                } else if kind == "button", let name = event["name"] as? String, let down = event["down"] as? Bool {
+                    if down { self.nintendoPhysicalButtons.insert(name) } else { self.nintendoPhysicalButtons.remove(name) }
+                    self.settings.refreshPhysicalButtons()
+                } else if kind == "sticks", let raw = event["raw"] as? [Int], raw.count == 4 {
+                    self.nintendoAxes = raw
+                    if let axes = event["axes"] as? [Double], axes.count == 4 { self.nintendoKeyboardAxes = axes }
+                }
+                self.updateNintendoKeyboard()
+            }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        nintendoRouter.shutdown()
+        nintendoInputSource = "waiting"
+        nintendoOJD.stop()
+        nintendoGameKeyboard.releaseAll()
+        nintendoController.stop()
         screenshots.stop()
         feedbackOverlay.reset()
 
@@ -276,6 +534,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
+        if statusReports {
+            if nintendoOJDSelected {
+                handleNintendoEvent(["kind":nintendoConnected ? "connected":"disconnected"])
+                if nintendoConnected {
+                    handleNintendoEvent(["kind":"snapshot","buttons":nintendoPhysicalButtons.sorted()])
+                    handleNintendoEvent(["kind":"sticks","raw":nintendoAxes,"axes":nintendoKeyboardAxes])
+                }
+            } else { nintendoController.sendSnapshot() }
+            sendNintendoPose()
+            pollNintendoGameMode(force: true)
+        }
         cat.js("cat.musicPlaying(\(musicPresentationPlaying),\(musicMode == "on" && DeskCatFeatures.enabled(.musicPose)))")
         cat.js("cat.musicTempo(\(musicEffectiveBPM),false)")
         cat.js("cat.pointerDevice('\(pointerDevice)')")
@@ -365,6 +634,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func tick() {
         if screenshots.isCapturing {
+            nintendoGameKeyboard.releaseAll()
             pendingDelta = .zero
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastCaptureInputFlush >= 1 {
@@ -373,6 +643,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             }
             return
         }
+        pollNintendoInput()
+        updateNintendoKeyboard()
+        pollNintendoGameMode()
         physicalMotion.setRecording(statusReports && !privacy && DeskCatFeatures.enabled(.pointerDistance))
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()
@@ -717,6 +990,8 @@ private let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
     guard let refcon else { return Unmanaged.passUnretained(event) }
     let app = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
     MainActor.assumeIsolated {
+        // Don't count or animate our own generated game keyboard events again.
+        if event.getIntegerValueField(.eventSourceUserData) == NintendoGameKeyboard.marker { return }
         if type.rawValue == UInt32(NSEvent.EventType.systemDefined.rawValue) {
             if let native = NSEvent(cgEvent: event) {
                 app.handleSystemKey(native)
@@ -945,8 +1220,7 @@ extension AppDelegate {
     }
 
     func pulseSpecial(_ code: String, fnOverride: Bool? = nil) {
-        // CG and HID may both report F3; the capture controller coalesces them.
-        // Do not use maskSecondaryFn alone: ordinary function keys can carry it.
+        // Both HID and CG callbacks can report the same physical F3.
         if code == "F3", heldModifiers.contains(63) || CGEventSource.keyState(.combinedSessionState, key: 63) {
             screenshots.shortcut()
         }

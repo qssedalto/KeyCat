@@ -1,11 +1,12 @@
 'use strict';
 // Numeric epoch time drives the chart. Formatting is presentation only.
 let preciseResolution = 'auto';
-let visibleSeries = new Set(['keyboard','mouse','trackpad','clipboard','shortcut','repeat','cat']);
+let visibleSeries = new Set(['keyboard','mouse','trackpad','clipboard','shortcut','repeat','cat','controller']);
 let focusedDomain = true;
 const resolutionLabels = {auto:'自动',ms:'毫秒',second:'秒',minute:'分钟',hour:'小时',day:'天',week:'周',month:'月'};
 const seriesDefs = [
   {id:'keyboard',label:'键盘',color:'#cf873d',cats:['keyboard','modifier']},
+  {id:'controller',label:'游戏手柄',color:'#6576bc',cats:['controller_button']},
   {id:'mouse',label:'鼠标',color:'#5597cf',cats:['mouse_click','mouse_scroll']},
   {id:'trackpad',label:'妙控板',color:'#56a68a',cats:['trackpad_click','trackpad_gesture','trackpad_contact']},
   {id:'clipboard',label:'剪贴板',color:'#a38bd4',cats:['clipboard_copy','clipboard_paste']},
@@ -168,6 +169,7 @@ function showRecentEvents(parent){
   const scroll=el('div',undefined,'event-scroll');const header=el('div',undefined,'event-row header');for(const h of ['时间（本地）','分类','事件','次数'])header.append(el('span',h));scroll.append(header);
   for(const row of inputData.recent||[]){const item=el('div',undefined,'event-row');const tm=el('span',formatExactTime(row.time_ms,row.precision_ms));const label=el('span',displayInputName(row),'event-label');label.title=`${row.source} · 精度 ${row.precision_ms} ms`;item.append(tm,el('span',categoryLabels[row.category]||row.category),label,el('span',Number(row.count).toLocaleString()));scroll.append(item);}
   if(!(inputData.recent||[]).length)scroll.append(el('p','没有记录','hint'));
+  if(inputData.recent_truncated)scroll.append(el('p','仅展示最新 1,000 条事件；完整原始记录仍保留，可缩短日期范围或导出 CSV。','hint'));
   node.append(scroll);parent.append(node);
 }
 const originalDetails=showDetails;

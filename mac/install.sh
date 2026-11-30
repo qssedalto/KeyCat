@@ -34,10 +34,10 @@ cleanup() {
         "$LSREGISTER" -f "$PREVIOUS_TARGET" >/dev/null 2>&1 || true
         open "$PREVIOUS_TARGET" >/dev/null 2>&1 || true
     fi
-    if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then rm -rf "$STAGE"; fi
     if [ -n "$PREVIOUS" ] && [ -d "$PREVIOUS" ] && [ ! -e "$APP" ]; then
         mv "$PREVIOUS" "$PREVIOUS_TARGET"
     fi
+    if [ -n "$STAGE" ] && [ -d "$STAGE" ]; then rm -rf "$STAGE"; fi
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -62,6 +62,13 @@ if otool -L "$BUILT/Contents/MacOS/DeskCat" | sed -n '/^[[:space:]]/p' | awk '{p
     echo "An external dynamic library dependency was found" >&2
     exit 1
 fi
+for helper in NintendoHIDStream NintendoUSBInterface1 NintendoOJDBridge; do
+    [ -x "$BUILT/Contents/MacOS/$helper" ]
+    for arch in arm64 x86_64; do
+        lipo -archs "$BUILT/Contents/MacOS/$helper" | grep -qw "$arch"
+    done
+    codesign --verify --strict "$BUILT/Contents/MacOS/$helper"
+done
 codesign --verify --deep --strict --verbose=2 "$BUILT"
 "$BUILT/Contents/MacOS/DeskCat" --capture-check
 "$BUILT/Contents/MacOS/DeskCat" --image-organizer-check
@@ -92,7 +99,7 @@ if [ -e "$APP" ] && [ -e "$LEGACY_APP" ]; then
 fi
 if [ -e "$LEGACY_APP" ]; then PREVIOUS_TARGET="$LEGACY_APP"; fi
 if [ -e "$PREVIOUS_TARGET" ]; then
-    PREVIOUS="$DEST/.DeskCat-previous.$"
+    PREVIOUS="$STAGE/Previous.app"
     mv "$PREVIOUS_TARGET" "$PREVIOUS"
 fi
 mv "$STAGE/DeskCat.app" "$APP"

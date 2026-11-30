@@ -6,6 +6,7 @@ let trendMetric = 'keyboard';
 
 const categoryLabels = {
   keyboard: '键盘按键',
+  controller_button: '游戏手柄按键',
   modifier: '修饰键',
   key_repeat: '自动重复',
   shortcut: '组合快捷键',
@@ -54,6 +55,7 @@ const nameLabels = {
 
 const metricGroups = [
   ['keyboard', '键盘按键', ['keyboard', 'modifier']],
+  ['controller', '游戏手柄按键', ['controller_button']],
   ['mouse', '鼠标操作', ['mouse_click', 'mouse_scroll']],
   ['trackpad', '妙控板操作', ['trackpad_gesture','trackpad_click','trackpad_contact']],
   ['clipboard', '剪贴板操作', ['clipboard_copy', 'clipboard_paste']],
@@ -341,6 +343,7 @@ function showTrend(parent) {
 
 
 function displayInputName(row) {
+  if (row.category === 'controller_button') return row.name;
   if (row.category !== 'shortcut') {
     return nameLabels[row.name] || row.name;
   }

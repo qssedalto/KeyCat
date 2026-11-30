@@ -362,6 +362,8 @@ function showApplicationActivity(parent) {
     recent.append(row);
   }
 
+  if (inputData?.app_recent_truncated) recent.append(el('p','仅展示最新 1,000 条系统活动；完整记录可通过缩短时间范围或导出 CSV 查看。','hint'));
+
   if (!events.length) {
 
     recent.append(

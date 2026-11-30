@@ -8,7 +8,7 @@ APP="$1"
 DIR="$PWD/signing"
 KC="$DIR/DeskCat.keychain-db"
 NAME="DeskCat Local Signing"
-# Reuse the original identity; generating a new certificate would invalidate grants.
+# Reuse the old signing identity to preserve permissions and helper trust.
 if [ ! -f "$KC" ] && [ -f "$DIR/KeyCat.keychain-db" ]; then KC="$DIR/KeyCat.keychain-db"; fi
 if [ ! -f "$KC" ]; then
     mkdir -p "$DIR"
@@ -33,4 +33,10 @@ ORIGINAL="$(security list-keychains -d user | sed 's/^ *"//; s/"$//')"
 restore() { echo "$ORIGINAL" | tr '\n' '\0' | xargs -0 security list-keychains -d user -s; }
 trap restore EXIT
 echo "$ORIGINAL" | tr '\n' '\0' | xargs -0 security list-keychains -d user -s "$KC"
+# Sign nested executables with the same persistent local identity before sealing the app.
+for helper in NintendoHIDStream NintendoUSBInterface1 NintendoOJDBridge; do
+    if [ -f "$APP/Contents/MacOS/$helper" ]; then
+        codesign --force --sign "$HASH" --keychain "$KC" --identifier "com.local.keycat.$helper" "$APP/Contents/MacOS/$helper"
+    fi
+done
 codesign --force --sign "$HASH" --keychain "$KC" --identifier com.local.keycat "$APP"

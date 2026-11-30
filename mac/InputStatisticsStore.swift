@@ -22,6 +22,12 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
     private var pendingEvents = 0
     private var closed = false
     private var origin = UUID().uuidString
+    private var partitionCalendar = Calendar(identifier: .gregorian)
+    private var needsDrain = true
+    private var lastRowsOK = true
+    private var rangeReadFailed = false
+    private static let previewLimit = 1000
+    private var dailyFolder: URL { url.deletingPathExtension().appendingPathExtension("daily") }
 
     private let transient = unsafeBitCast(
         -1, to: sqlite3_destructor_type.self
@@ -186,15 +192,165 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
             return false
         }
 
-        guard let device = rows("SELECT value FROM metadata WHERE key='origin_v2'").first?["value"] as? String else {
-            // Generated once for each database installation; preserved in snapshots.
-            guard execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('origin_v2','\(origin)')") else {
+        if let device = rows("SELECT value FROM metadata WHERE key='origin_v2'").first?["value"] as? String {
+            guard UUID(uuidString: device) != nil else { sqlite3_close(connection); db = nil; return false }
+            origin = device
+        } else {
+            guard lastRowsOK, execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('origin_v2','\(origin)')") else {
                 sqlite3_close(connection); db = nil; return false
             }
-            return true
         }
-        guard UUID(uuidString: device) != nil else { sqlite3_close(connection); db = nil; return false }
-        origin = device
+        let stored = rows("SELECT value FROM metadata WHERE key='daily_partition_timezone'").first?["value"] as? String
+        guard lastRowsOK else { sqlite3_close(connection); db = nil; return false }
+        let zone = stored ?? TimeZone.current.identifier
+        guard let timezone = TimeZone(identifier: zone) else { sqlite3_close(connection); db = nil; return false }
+        let escaped = zone.replacingOccurrences(of: "'", with: "''")
+        guard execute("INSERT OR IGNORE INTO metadata(key,value) VALUES('daily_partition_timezone','\(escaped)')") else {
+            sqlite3_close(connection); db = nil; return false
+        }
+        partitionCalendar.timeZone = timezone
+        do { try FileManager.default.createDirectory(at: dailyFolder, withIntermediateDirectories: true) }
+        catch { sqlite3_close(connection); db = nil; return false }
+        return true
+    }
+
+    // Keep the partition timezone stable across travel and DST transitions.
+    private func dayBounds(_ time: Int64) -> (Int64, Int64)? {
+        guard time >= 0, time < 253402300799999 else { return nil }
+        guard let day = partitionCalendar.dateInterval(of: .day, for: Date(timeIntervalSince1970: Double(time)/1000)) else { return nil }
+        return (Int64(day.start.timeIntervalSince1970*1000), Int64(day.end.timeIntervalSince1970*1000))
+    }
+
+    private func dayFormatter() -> DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.calendar = partitionCalendar
+        f.timeZone = partitionCalendar.timeZone
+        f.dateFormat = "yyyy-MM-dd"
+        f.isLenient = false
+        return f
+    }
+
+    private func dayFile(_ start: Int64) -> URL {
+        dailyFolder.appendingPathComponent(dayFormatter().string(from: Date(timeIntervalSince1970: Double(start)/1000)) + ".sqlite")
+    }
+
+    private func dailyFiles(bounds: (Int64, Int64)? = nil) throws -> [URL] {
+        let f = dayFormatter()
+        return try FileManager.default.contentsOfDirectory(at: dailyFolder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            .filter { file in
+                let name = file.deletingPathExtension().lastPathComponent
+                guard file.pathExtension == "sqlite", let date = f.date(from: name), f.string(from: date) == name,
+                      let day = partitionCalendar.dateInterval(of: .day, for: date) else { return false }
+                guard let bounds else { return true }
+                return Int64(day.start.timeIntervalSince1970*1000) < bounds.1 &&
+                    Int64(day.end.timeIntervalSince1970*1000) > bounds.0
+            }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    private static let dailySchema = """
+        CREATE TABLE IF NOT EXISTS daily.input_counts (
+            bucket_ms INTEGER NOT NULL,category TEXT NOT NULL,name TEXT NOT NULL,source TEXT NOT NULL,
+            count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(bucket_ms,category,name,source));
+        CREATE TABLE IF NOT EXISTS daily.input_events (
+            time_ms INTEGER NOT NULL,category TEXT NOT NULL,name TEXT NOT NULL,source TEXT NOT NULL,origin TEXT NOT NULL,
+            count INTEGER NOT NULL CHECK(count>0),PRIMARY KEY(time_ms,category,name,source,origin)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS daily.input_category_time ON input_counts(category,bucket_ms);
+        CREATE INDEX IF NOT EXISTS daily.input_source_time ON input_counts(source,bucket_ms);
+        CREATE INDEX IF NOT EXISTS daily.events_category_time ON input_events(category,time_ms);
+        CREATE INDEX IF NOT EXISTS daily.events_source_time ON input_events(source,time_ms);
+        CREATE VIEW IF NOT EXISTS daily.statistics_records AS
+            SELECT bucket_ms AS time_ms,category,name,source,count,60000 AS precision_ms,'legacy' AS origin FROM input_counts
+            UNION ALL SELECT time_ms,category,name,source,count,
+                CASE WHEN category GLOB 'char_daily_*' THEN 86400000
+                     WHEN category GLOB 'physical_distance_*' OR category GLOB 'raw_distance_*' THEN 1000
+                     ELSE 1 END,origin FROM input_events;
+        """
+
+    private func run(_ connection: OpaquePointer, _ sql: String) -> Bool {
+        sqlite3_exec(connection, sql, nil, nil, nil) == SQLITE_OK
+    }
+
+    // One attachment at a time, including all-history queries and exports.
+    private func withDay(_ file: URL, connection: OpaquePointer, create: Bool = false, _ body: () -> Bool) -> Bool {
+        if !create && !FileManager.default.fileExists(atPath: file.path) { return false }
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(connection, "ATTACH DATABASE ? AS daily", -1, &stmt, nil) == SQLITE_OK, let stmt else { return false }
+        sqlite3_bind_text(stmt, 1, file.path, -1, transient)
+        let attached = sqlite3_step(stmt) == SQLITE_DONE
+        sqlite3_finalize(stmt)
+        guard attached else { return false }
+        defer {
+            if !run(connection, "DETACH DATABASE daily") { NSLog("[DeskCat Statistics] Daily detach failed") }
+        }
+        if create {
+            guard run(connection, "PRAGMA daily.synchronous=FULL"), run(connection, Self.dailySchema) else { return false }
+        }
+        return body()
+    }
+
+    private func transaction(_ connection: OpaquePointer, _ body: () -> Bool) -> Bool {
+        guard run(connection, "BEGIN IMMEDIATE") else { return false }
+        if body() && run(connection, "COMMIT") { return true }
+        _ = run(connection, "ROLLBACK")
+        return false
+    }
+
+    private func copyRows(_ connection: OpaquePointer, from: String, to: String,
+                          minuteFilter: String = "1", eventFilter: String = "1") -> Bool {
+        run(connection, """
+            INSERT INTO \(to).input_counts(bucket_ms,category,name,source,count)
+            SELECT bucket_ms,category,name,source,count FROM \(from).input_counts WHERE \(minuteFilter)
+            ON CONFLICT(bucket_ms,category,name,source) DO UPDATE SET count=MAX(count,excluded.count)
+            """) &&
+        run(connection, """
+            INSERT INTO \(to).input_events(time_ms,category,name,source,origin,count)
+            SELECT time_ms,category,name,source,origin,count FROM \(from).input_events WHERE \(eventFilter)
+            ON CONFLICT(time_ms,category,name,source,origin) DO UPDATE SET count=MAX(count,excluded.count)
+            """)
+    }
+
+    // The old DB is staging for migration and v1-v3 imports. Commit and verify
+    // each day before deleting staging rows; MAX makes interrupted retries idempotent.
+    private func drainLegacy() -> Bool {
+        guard let db else { return false }
+        while true {
+            let first = rows("SELECT MIN(t) AS t FROM (SELECT MIN(bucket_ms) AS t FROM main.input_counts UNION ALL SELECT MIN(time_ms) FROM main.input_events)").first?["t"] as? Int64
+            guard lastRowsOK else { return false }
+            guard let first else { needsDrain = false; return true }
+            guard let (lo, hi) = dayBounds(first) else { return false }
+            let minute = "bucket_ms >= \(lo) AND bucket_ms < \(hi)"
+            let event = "time_ms >= \(lo) AND time_ms < \(hi)"
+            let copied = withDay(dayFile(lo), connection: db, create: true) {
+                guard transaction(db, {
+                    copyRows(db, from: "main", to: "daily", minuteFilter: minute, eventFilter: event)
+                }) else { return false }
+                let verified = rows("""
+                    SELECT NOT EXISTS(
+                        SELECT 1 FROM main.input_counts m WHERE m.bucket_ms >= \(lo) AND m.bucket_ms < \(hi)
+                        AND NOT EXISTS(SELECT 1 FROM daily.input_counts d WHERE d.bucket_ms=m.bucket_ms AND d.category=m.category
+                            AND d.name=m.name AND d.source=m.source AND d.count>=m.count)
+                    ) AND NOT EXISTS(
+                        SELECT 1 FROM main.input_events m WHERE m.time_ms >= \(lo) AND m.time_ms < \(hi)
+                        AND NOT EXISTS(SELECT 1 FROM daily.input_events d WHERE d.time_ms=m.time_ms AND d.category=m.category
+                            AND d.name=m.name AND d.source=m.source AND d.origin=m.origin AND d.count>=m.count)
+                    ) AS ok
+                    """).first?["ok"] as? Int64 == 1
+                return lastRowsOK && verified
+            }
+            guard copied, transaction(db, {
+                execute("DELETE FROM main.input_counts WHERE \(minute)") && execute("DELETE FROM main.input_events WHERE \(event)")
+            }) else { return false }
+        }
+    }
+
+    private func mergeDays(into snapshot: OpaquePointer) -> Bool {
+        guard let files = try? dailyFiles() else { return false }
+        for file in files {
+            guard withDay(file, connection: snapshot, {
+                transaction(snapshot) { copyRows(snapshot, from: "daily", to: "main") }
+            }) else { return false }
+        }
         return true
     }
 
@@ -236,7 +392,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
     ) {
         guard DeskCatFeatures.allowsMetric(category, source: source), count > 0, count <= 1000000 else { return }
         let observed = timeMS ?? Int64(Date().timeIntervalSince1970 * 1000)
-        guard observed >= 0 else { return }
+        guard observed >= 0, observed < 253402300799999 else { return }
         let bucket = Bucket(
             time: observed,
             category: category,
@@ -260,84 +416,41 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
 
     @discardableResult
     private func flush() -> Bool {
-        guard openDatabase(), let db else {
-            return false
-        }
-
+        guard openDatabase(), let db else { return false }
+        if needsDrain && !drainLegacy() { return false }
         guard !pending.isEmpty else { return true }
-
-        guard execute("BEGIN IMMEDIATE;") else {
-            return false
-        }
-
-        var committed = false
-
-        defer {
-            if !committed {
-                _ = execute("ROLLBACK;")
-            }
-        }
-
-        let sql = """
-            INSERT INTO input_events(
-                time_ms, category, name, source, count, origin
-            ) VALUES(?, ?, ?, ?, ?, ?)
-
-            ON CONFLICT(
-                time_ms, category, name, source, origin
-            ) DO UPDATE SET
-                count = count + excluded.count;
-            """
-
-        var statement: OpaquePointer?
-
-        guard sqlite3_prepare_v2(
-            db, sql, -1, &statement, nil
-        ) == SQLITE_OK,
-        let statement else {
-            return false
-        }
-
-        defer { sqlite3_finalize(statement) }
-
+        var groups: [Int64: [Bucket: Int64]] = [:]
         for (bucket, count) in pending {
-            sqlite3_reset(statement)
-            sqlite3_clear_bindings(statement)
-
-            sqlite3_bind_int64(
-                statement, 1, bucket.time
-            )
-            sqlite3_bind_text(
-                statement, 2, bucket.category,
-                -1, transient
-            )
-            sqlite3_bind_text(
-                statement, 3, bucket.name,
-                -1, transient
-            )
-            sqlite3_bind_text(
-                statement, 4, bucket.source,
-                -1, transient
-            )
-            sqlite3_bind_int64(
-                statement, 5, count
-            )
-            sqlite3_bind_text(statement, 6, origin, -1, transient)
-
-            guard sqlite3_step(statement)
-                    == SQLITE_DONE else {
-                return false
+            guard let day = dayBounds(bucket.time)?.0 else { return false }
+            groups[day, default: [:]][bucket] = count
+        }
+        for day in groups.keys.sorted() {
+            guard let records = groups[day] else { continue }
+            let written = withDay(dayFile(day), connection: db, create: true) {
+                transaction(db) {
+                    var stmt: OpaquePointer?
+                    let sql = """
+                        INSERT INTO daily.input_events(time_ms,category,name,source,count,origin) VALUES(?,?,?,?,?,?)
+                        ON CONFLICT(time_ms,category,name,source,origin) DO UPDATE SET count=count+excluded.count
+                        """
+                    guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return false }
+                    defer { sqlite3_finalize(stmt) }
+                    for (bucket, count) in records {
+                        sqlite3_reset(stmt); sqlite3_clear_bindings(stmt)
+                        sqlite3_bind_int64(stmt,1,bucket.time)
+                        sqlite3_bind_text(stmt,2,bucket.category,-1,transient)
+                        sqlite3_bind_text(stmt,3,bucket.name,-1,transient)
+                        sqlite3_bind_text(stmt,4,bucket.source,-1,transient)
+                        sqlite3_bind_int64(stmt,5,count)
+                        sqlite3_bind_text(stmt,6,origin,-1,transient)
+                        guard sqlite3_step(stmt) == SQLITE_DONE else { return false }
+                    }
+                    return true
+                }
             }
+            guard written else { pendingEvents = pending.count; return false }
+            for bucket in records.keys { pending.removeValue(forKey: bucket) }
         }
-
-        guard execute("COMMIT;") else {
-            return false
-        }
-
-        committed = true
-
-        // Remove buffered counts only after successful commit.
-        pending.removeAll(keepingCapacity: true)
         pendingEvents = 0
 
         return true
@@ -347,6 +460,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
         _ sql: String,
         bounds: (Int64, Int64)? = nil
     ) -> [[String: Any]] {
+        lastRowsOK = false
         guard let db else { return [] }
 
         var statement: OpaquePointer?
@@ -367,7 +481,8 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
 
         var result: [[String: Any]] = []
 
-        while sqlite3_step(statement) == SQLITE_ROW {
+        var rc = sqlite3_step(statement)
+        while rc == SQLITE_ROW {
             var row: [String: Any] = [:]
 
             for i in 0..<sqlite3_column_count(statement) {
@@ -395,9 +510,79 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
             }
 
             result.append(row)
+            rc = sqlite3_step(statement)
         }
-
+        lastRowsOK = rc == SQLITE_DONE
         return result
+    }
+
+    // Each day produces compact SQL aggregates; merge only those aggregates.
+    // Raw event previews read newest shards first, and never load all events.
+    private func rangeRows(_ sql: String, bounds: (Int64, Int64)) -> [[String: Any]] {
+        guard let db, let files = try? dailyFiles(bounds: bounds) else { rangeReadFailed = true; return [] }
+        let query = sql.replacingOccurrences(of: "FROM statistics_records", with: "FROM daily.statistics_records")
+            .replacingOccurrences(of: "FROM input_counts", with: "FROM daily.input_counts")
+        let extent = sql.contains("AS first_ms")
+        let legacy = sql.contains("AS n FROM input_counts")
+        let grouped = sql.contains("GROUP BY")
+        let raw = !extent && !legacy && !grouped
+        let order = raw ? Array(files.reversed()) : files
+        var first: Int64?, last: Int64?
+        var total: Int64 = 0
+        var combined: [[String]: [String: Any]] = [:]
+        var events: [[String: Any]] = []
+        for file in order {
+            var daily: [[String: Any]] = []
+            guard withDay(file, connection: db, {
+                daily = rows(query, bounds: bounds)
+                return lastRowsOK
+            }) else { rangeReadFailed = true; return [] }
+            if extent {
+                if let value = daily.first?["first_ms"] as? Int64 { first = min(first ?? value, value) }
+                if let value = daily.first?["last_ms"] as? Int64 { last = max(last ?? value, value) }
+            } else if legacy {
+                total += daily.first?["n"] as? Int64 ?? 0
+            } else if grouped {
+                for row in daily {
+                    let key: [String]
+                    if let bucket = row["bucket_ms"] as? Int64 {
+                        key = [String(bucket), row["category"] as? String ?? ""]
+                    } else if let name = row["name"] as? String {
+                        key = [row["category"] as? String ?? "", name, row["source"] as? String ?? ""]
+                    } else { key = [row["category"] as? String ?? ""] }
+                    if var previous = combined[key] {
+                        previous["count"] = (previous["count"] as? Int64 ?? 0) + (row["count"] as? Int64 ?? 0)
+                        if let latest = row["last_ms"] as? Int64 {
+                            previous["last_ms"] = max(previous["last_ms"] as? Int64 ?? latest, latest)
+                        }
+                        combined[key] = previous
+                    } else { combined[key] = row }
+                }
+            } else {
+                events.append(contentsOf: daily.prefix(max(0, Self.previewLimit + 1 - events.count)))
+                if events.count > Self.previewLimit { break }
+            }
+        }
+        if extent {
+            var row: [String: Any] = [:]
+            if let first { row["first_ms"] = first }
+            if let last { row["last_ms"] = last }
+            return [row]
+        }
+        if legacy { return [["n": total]] }
+        if raw { return events }
+        return combined.values.sorted { a, b in
+            if let x = a["bucket_ms"] as? Int64, let y = b["bucket_ms"] as? Int64, x != y { return x < y }
+            if sql.contains("ORDER BY count DESC") {
+                let x = a["count"] as? Int64 ?? 0, y = b["count"] as? Int64 ?? 0
+                if x != y { return x > y }
+            }
+            for key in ["category", "name", "source"] {
+                let x = a[key] as? String ?? "", y = b[key] as? String ?? ""
+                if x != y { return x < y }
+            }
+            return false
+        }
     }
 
     private func dateRange(
@@ -511,6 +696,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
         queue.async { [weak self] in
             guard let self else { return }
             let written = self.flush()
+            self.rangeReadFailed = false
             let parts = range.split(separator: "~", omittingEmptySubsequences: false)
             let base = String(parts.first ?? "today")
             let requested = parts.count == 2 ? String(parts[1]) : "auto"
@@ -519,9 +705,9 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                 "range": range, "status": self.db == nil ? "unavailable" : written ? "ready" : "pending",
                 "summary": [], "details": [], "trend": [], "recent": [], "pending": self.pendingEvents
             ]
-            if let bounds = self.preciseBounds(base), self.db != nil, valid.contains(requested), bounds.1 > bounds.0 {
+            if let bounds = self.preciseBounds(base), self.db != nil, !self.needsDrain, valid.contains(requested), bounds.1 > bounds.0 {
                 let interval = bounds
-                let extent = self.rows("SELECT MIN(time_ms) AS first_ms, MAX(time_ms) AS last_ms FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'", bounds: interval).first ?? [:]
+                let extent = self.rangeRows("SELECT MIN(time_ms) AS first_ms, MAX(time_ms) AS last_ms FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'", bounds: interval).first ?? [:]
                 let first = extent["first_ms"] as? Int64
                 let last = extent["last_ms"] as? Int64
                 let span = max(0, (last ?? bounds.1) - (first ?? bounds.0))
@@ -587,7 +773,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                     Int64(charEnd.timeIntervalSince1970 * 1000)
                 )
 
-                result["character_frequency"] = self.rows("""
+                result["character_frequency"] = self.rangeRows("""
                     SELECT category,name,source,SUM(count) AS count
                     FROM statistics_records
                     WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*'
@@ -599,7 +785,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                 result["character_from_ms"] = charBounds.0
                 result["character_to_ms"] = charBounds.1
 
-                result["app_activity"] = self.rows("""
+                result["app_activity"] = self.rangeRows("""
                     SELECT
                         category,
                         name,
@@ -613,7 +799,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                     ORDER BY count DESC
                     """, bounds: interval)
 
-                result["app_recent"] = self.rows("""
+                result["app_recent"] = self.rangeRows("""
                     SELECT
                         time_ms,
                         category,
@@ -625,24 +811,24 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                       AND time_ms < ?
                       AND category GLOB 'app_event_*'
                     ORDER BY time_ms DESC
-                    LIMIT 99999999999999999
+                    LIMIT \(Self.previewLimit + 1)
                     """, bounds: interval)
 
-                result["summary"] = self.rows("""
+                result["summary"] = self.rangeRows("""
                     SELECT category, SUM(count) AS count FROM statistics_records
                     WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' GROUP BY category
                     """, bounds: interval)
-                result["details"] = self.rows("""
+                result["details"] = self.rangeRows("""
                     SELECT category,name,source,SUM(count) AS count,MAX(time_ms) AS last_ms
                     FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'
                     GROUP BY category,name,source ORDER BY count DESC,category,name
                     """, bounds: interval)
-                result["legacy_count"] = self.rows("""
+                result["legacy_count"] = self.rangeRows("""
                     SELECT COALESCE(SUM(count),0) AS n FROM input_counts WHERE bucket_ms >= ? AND bucket_ms < ?
                     """, bounds: interval).first?["n"] ?? 0
-                result["recent"] = self.rows("""
+                result["recent"] = self.rangeRows("""
                     SELECT time_ms,category,name,source,count,precision_ms FROM statistics_records
-                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline') ORDER BY time_ms DESC,category,name LIMIT 99999999999999999
+                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline') ORDER BY time_ms DESC,category,name LIMIT \(Self.previewLimit + 1)
                     """, bounds: interval)
                 let expr: String
                 switch resolution {
@@ -656,14 +842,25 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                 }
                 // No invented second/millisecond values for the old minute buckets.
                 let precision = (resolution == "ms" || resolution == "second") ? " AND precision_ms=1" : ""
-                result["trend"] = self.rows("""
+                result["trend"] = self.rangeRows("""
                     SELECT \(expr) AS bucket_ms, category, SUM(count) AS count
                     FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'\(precision) AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline')
                     GROUP BY bucket_ms,category ORDER BY bucket_ms,category
                     """, bounds: trendBounds)
                 result["started_ms"] = self.rows("SELECT CAST(value AS INTEGER) AS value FROM metadata WHERE key='started_ms'").first?["value"]
-            } else if self.db != nil { result["status"] = "invalid_range" }
-            let paths = [self.url.path,self.url.path+"-wal",self.url.path+"-shm"]
+                if self.rangeReadFailed {
+                    result["status"] = "unavailable"
+                    for key in ["summary","details","trend","recent","app_activity","app_recent","character_frequency"] { result[key] = [] }
+                } else {
+                    for key in ["recent", "app_recent"] {
+                        let preview = result[key] as? [[String: Any]] ?? []
+                        result[key + "_truncated"] = preview.count > Self.previewLimit
+                        result[key] = Array(preview.prefix(Self.previewLimit))
+                    }
+                }
+            } else if self.db != nil && !self.needsDrain { result["status"] = "invalid_range" }
+            let files = [self.url] + ((try? self.dailyFiles()) ?? [])
+            let paths = files.flatMap { [$0.path, $0.path + "-wal", $0.path + "-shm"] }
             result["bytes"] = paths.reduce(Int64(0)) { total,path in
                 let attrs = try? FileManager.default.attributesOfItem(atPath:path)
                 return total + ((attrs?[.size] as? NSNumber)?.int64Value ?? 0)
@@ -706,11 +903,37 @@ private enum DeskCatArchiveFailure: LocalizedError {
 extension DeskCatStatisticsStore {
     private func archiveError(_ text: String) -> DeskCatArchiveFailure { .message(text) }
 
+    private func makePortableSnapshot(_ db: OpaquePointer, to file: URL) -> Bool {
+        var vacuum: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "VACUUM main INTO ?", -1, &vacuum, nil) == SQLITE_OK, let vacuum else { return false }
+        sqlite3_bind_text(vacuum, 1, file.path, -1, transient)
+        let copied = sqlite3_step(vacuum) == SQLITE_DONE
+        sqlite3_finalize(vacuum)
+        guard copied else { return false }
+        var snapshot: OpaquePointer?
+        guard sqlite3_open_v2(file.path, &snapshot, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let snapshot else {
+            if let snapshot { sqlite3_close(snapshot) }
+            return false
+        }
+        defer { sqlite3_close(snapshot) }
+        return run(snapshot, "PRAGMA journal_mode=DELETE") && mergeDays(into: snapshot)
+    }
+
     func archiveIntegrity(completion: @escaping @MainActor (Result<String, Error>) -> Void) {
         queue.async { [self] in
             let result: Result<String, Error>
-            if flush(), let text = rows("PRAGMA integrity_check").first?["integrity_check"] as? String {
-                result = .success(text)
+            if flush(), let db, let files = try? dailyFiles(),
+               let main = rows("PRAGMA main.integrity_check").first?["integrity_check"] as? String, lastRowsOK {
+                var messages = main == "ok" ? [] : ["metadata: " + main]
+                for file in files {
+                    let ok = withDay(file, connection: db) {
+                        let check = rows("PRAGMA daily.integrity_check").first?["integrity_check"] as? String
+                        if let check, check != "ok" { messages.append(file.lastPathComponent + ": " + check) }
+                        return lastRowsOK && check != nil
+                    }
+                    if !ok { messages.append(file.lastPathComponent + ": 无法检查") }
+                }
+                result = .success(messages.isEmpty ? "ok" : messages.joined(separator: "\n"))
             } else { result = .failure(archiveError("无法检查数据库")) }
             DispatchQueue.main.async { completion(result) }
         }
@@ -720,9 +943,18 @@ extension DeskCatStatisticsStore {
         queue.async { [self] in
             let result = Result<String, Error> {
                 guard flush(), let db else { throw archiveError("存在未提交数据，取消导出") }
+                let snapshotFile = FileManager.default.temporaryDirectory.appendingPathComponent("DeskCatCSV-\(UUID().uuidString).sqlite")
+                defer { try? FileManager.default.removeItem(at: snapshotFile) }
+                guard makePortableSnapshot(db, to: snapshotFile) else { throw archiveError("无法整理每日统计") }
+                var snapshot: OpaquePointer?
+                guard sqlite3_open_v2(snapshotFile.path, &snapshot, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let snapshot else {
+                    if let snapshot { sqlite3_close(snapshot) }
+                    throw archiveError("无法打开 CSV 快照")
+                }
+                defer { sqlite3_close(snapshot) }
                 var statement: OpaquePointer?
                 let sql = "SELECT time_ms,category,name,source,count,precision_ms,origin FROM statistics_records ORDER BY time_ms,category,name,source"
-                guard sqlite3_prepare_v2(db, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+                guard sqlite3_prepare_v2(snapshot, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
                     throw archiveError("CSV 查询失败")
                 }
                 defer { sqlite3_finalize(statement) }
@@ -767,14 +999,7 @@ extension DeskCatStatisticsStore {
                 let fm = FileManager.default
                 let local = fm.temporaryDirectory.appendingPathComponent("DeskCatBackup-\(UUID().uuidString).sqlite")
                 defer { try? fm.removeItem(at: local) }
-                var vacuum: OpaquePointer?
-                guard sqlite3_prepare_v2(db, "VACUUM main INTO ?", -1, &vacuum, nil) == SQLITE_OK, let vacuum else {
-                    throw archiveError("无法创建快照")
-                }
-                sqlite3_bind_text(vacuum, 1, local.path, -1, transient)
-                let rc = sqlite3_step(vacuum)
-                sqlite3_finalize(vacuum)
-                guard rc == SQLITE_DONE else { throw archiveError("SQLite 快照失败") }
+                guard makePortableSnapshot(db, to: local) else { throw archiveError("无法创建每日统计快照") }
                 // Add cat memory to the static copy only, never to live stats.
                 var snapshot: OpaquePointer?
                 guard sqlite3_open_v2(local.path, &snapshot, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let snapshot else {
@@ -945,6 +1170,8 @@ extension DeskCatStatisticsStore {
                 }
                 guard execute("COMMIT") else { throw archiveError("恢复提交失败") }
                 committed = true
+                needsDrain = true
+                // The next flush migrates committed staging data, after statements are finalized.
                 return restoredMemory
             }
             DispatchQueue.main.async { completion(result) }

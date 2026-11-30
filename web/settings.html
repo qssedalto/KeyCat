@@ -35,9 +35,46 @@
   .presets button { flex: 1; padding: 6px 4px; }
   .presets button.on { border-color: var(--accent); color: var(--accent); font-weight: 600; }
   #presetHint { min-height: 16px; padding-bottom: 8px; }
+  select { max-width: 62%; color: var(--text); background: var(--card); font: inherit; padding: 5px; }
+  .controllerButtons { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+  .controllerButtons button { flex:1 0 40%; }
+  #controllerResult { font: 11px ui-monospace, monospace; white-space: pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; -webkit-user-select:text; color:var(--text); }
+  button:disabled, select:disabled { opacity:.5; cursor:default; }
 </style>
 </head>
 <body>
+<h2>游戏手柄与 Steam</h2>
+<div class="card" id="controllerSettings">
+  <div class="row">
+    <div>Switch 2 Pro Controller · 原生 USB</div>
+    <div class="hint">原生直连仅在 OJD 停止时使用。若 OJD 正在运行，正常启动 Steam 即可。原生直连启动前请完全退出 Steam；完整 21 键映射随本次进程加载。</div>
+    <div class="controllerButtons"><button id="steamDirect">Steam 任天堂直连启动</button><button id="reconnectController">重新连接手柄</button></div>
+    <div class="hint">Steam 可能继续显示第一代轮廓；GL、GR、C 在测试页下方显示。避免再次使用 Steam 的按键设置编辑器，以免过滤扩展映射。</div>
+  </div>
+  <div class="row">
+    <div class="head"><label for="keyboardCompatibility">丝之歌 · 键盘兼容模式</label><input type="checkbox" id="keyboardCompatibility"></div>
+    <div class="hint">默认关闭。仅游戏前台且手柄已连接时输出键盘事件。请先禁用该游戏的 Steam Input，避免双重输入。使用游戏默认键盘配置；离开游戏、拔插或隐私模式会释放按键。</div>
+    <div class="head" style="margin-top:8px"><label for="keyboardSwapAB">AB 按键互换</label><input type="checkbox" id="keyboardSwapAB"></div>
+    <div class="head" style="margin-top:6px"><label for="keyboardSwapXY">XY 按键互换</label><input type="checkbox" id="keyboardSwapXY"></div>
+    <div class="hint" id="keyboardFaceLayout"></div>
+    <div class="hint">ZR 冲刺 C，ZL 钩索 S，R 技能 F，L 地图 Tab；GL 攻击，GR 跳跃，C 完整地图 M。左摇杆和十字键为方向键。互换仅影响本键盘兼容模式，不改变实体输入统计或 Steam 映射。</div>
+    <div class="controllerButtons"><button id="keyboardPermission">授权键盘输出 / 检查权限</button></div>
+    <div class="hint" id="keyboardStatus"></div>
+  </div>
+  <div class="row">
+    <div class="head"><label for="inputPreference">手柄输入来源</label><select id="inputPreference"><option value="auto">自动选择（推荐）</option><option value="native">原生 USB / HID</option><option value="ojd">OJD 只读观察</option></select></div>
+    <div class="hint" id="inputSourceStatus"></div>
+    <div class="hint">OJD 运行时由它负责游戏输入及震动，DeskCat 仅观察实体按键。原生模式须确认 OJD 已停止，不创建额外虚拟手柄，不更改 Steam 设置。</div>
+  </div>
+  <div class="row">
+    <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
+    <div id="physicalButtons" style="display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:8px"></div>
+  </div>
+  <div class="row">
+    <div class="controllerButtons"><button id="switch2TransportCheck">检查 USB / HID 连接</button></div>
+    <div class="hint">诊断结果（可复制）</div><pre id="controllerResult">USB 连接手柄后，使用任天堂直连启动 Steam。</pre>
+  </div>
+</div>
 <h2>性格</h2>
 <div class="card">
   <div class="presets" id="presets"></div>
@@ -61,6 +98,38 @@
 <script>
 'use strict';
 const send = msg => window.webkit?.messageHandlers?.settings?.postMessage(msg);
+const physical = {};
+for (const name of ['B','A','Y','X','R','ZR','+','R3','Down','Right','Left','Up','L','ZL','-','L3','Home','Capture','GR','GL','C']) {
+  const cell=document.createElement('span'); cell.textContent=name;
+  cell.style.cssText='border:1px solid var(--line);border-radius:5px;text-align:center;padding:5px 0;font-size:11px';
+  physical[name]=cell; document.getElementById('physicalButtons').append(cell);
+}
+window.showPhysicalButtons = state => {
+  document.getElementById('physicalStatus').textContent=state.private?'隐私模式':state.connected?'已连接':'未连接';
+  const pressed=new Set(state.buttons);
+  for(const [name,cell] of Object.entries(physical)) { cell.style.background=pressed.has(name)?'var(--accent)':''; cell.style.color=pressed.has(name)?'var(--card)':''; }
+};
+window.initControllerSettings = state => {
+  document.getElementById('controllerResult').textContent=state.result;
+  const native=state.inputSource==='native';
+  document.getElementById('inputPreference').value=state.inputPreference;
+  document.getElementById('inputSourceStatus').textContent=native?'当前：原生 HID':state.inputSource==='ojd'?'当前：OJD 只读观察（震动不干预）':'等待确认输入来源';
+  document.getElementById('keyboardCompatibility').disabled=!native;
+  document.getElementById('keyboardCompatibility').checked=state.keyboardCompatibility;
+  document.getElementById('keyboardSwapAB').checked=state.keyboardSwapAB;
+  document.getElementById('keyboardSwapXY').checked=state.keyboardSwapXY;
+  document.getElementById('keyboardFaceLayout').textContent=(state.keyboardSwapAB?'A 跳跃 Z，B 绑定 A':'B 跳跃 Z，A 绑定 A')+'；'+(state.keyboardSwapXY?'X 攻击 X，Y 琴 D':'Y 攻击 X，X 琴 D')+'。';
+  document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 DeskCat。';
+  for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy || (id==='steamDirect' && !native);
+};
+document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));
+document.getElementById('reconnectController').addEventListener('click',()=>send({controller:{reconnect:true}}));
+document.getElementById('switch2TransportCheck').addEventListener('click',()=>send({controller:{switch2TransportCheck:true}}));
+document.getElementById('keyboardCompatibility').addEventListener('change',e=>send({controller:{keyboardCompatibility:e.target.checked}}));
+document.getElementById('keyboardPermission').addEventListener('click',()=>send({controller:{keyboardPermission:true}}));
+document.getElementById('keyboardSwapAB').addEventListener('change',e=>send({controller:{keyboardSwapAB:e.target.checked}}));
+document.getElementById('keyboardSwapXY').addEventListener('change',e=>send({controller:{keyboardSwapXY:e.target.checked}}));
+document.getElementById('inputPreference').addEventListener('change',e=>send({controller:{inputPreference:e.target.value}}));
 const values = { ...TUNING };
 const inputs = {};
 const fmt = (it, v) => it.fmt ? it.fmt(v) : (it.step < 1 ? Number(v).toFixed(1) : String(v)) + ' ' + it.unit;

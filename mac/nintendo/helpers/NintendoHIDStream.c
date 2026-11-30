@@ -40,7 +40,11 @@ static void matched(void *opaque, IOReturn result, void *sender, IOHIDDeviceRef 
     d->capacity=512; d->buffer=calloc((size_t)d->capacity,1);
     if (!d->buffer) {free(d);return;}
     d->device=(IOHIDDeviceRef)CFRetain(device);
-    if (IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device),&d->registry)!=KERN_SUCCESS || IOHIDDeviceOpen(device,0)!=kIOReturnSuccess) {
+    IOReturn registryResult=IORegistryEntryGetRegistryEntryID(IOHIDDeviceGetService(device),&d->registry);
+    IOReturn deviceResult=registryResult==KERN_SUCCESS?IOHIDDeviceOpen(device,0):registryResult;
+    if (deviceResult!=kIOReturnSuccess) {
+        fprintf(stderr,"HID device open failed: 0x%08x\n",(unsigned int)deviceResult);
+        printf("{\"kind\":\"openFailed\",\"device\":\"%" PRIu64 "\"}\n",d->registry);
         CFRelease(d->device);free(d->buffer);free(d);return;
     }
     d->next=devices;devices=d;
@@ -62,7 +66,7 @@ static void removed(void *opaque, IOReturn result, void *sender, IOHIDDeviceRef 
 int main(void) {
     setvbuf(stdout,NULL,_IOLBF,0);
     IOHIDManagerRef m=IOHIDManagerCreate(kCFAllocatorDefault,0);
-    if (!m) return 1;
+    if (!m) { fputs("HID manager creation failed\n",stderr); return 1; }
     int vid=0x057e,pid=0x2069;
     CFNumberRef a=CFNumberCreate(NULL,kCFNumberIntType,&vid),b=CFNumberCreate(NULL,kCFNumberIntType,&pid);
     const void *keys[]={CFSTR(kIOHIDVendorIDKey),CFSTR(kIOHIDProductIDKey)},*vals[]={a,b};
@@ -71,7 +75,12 @@ int main(void) {
     IOHIDManagerRegisterDeviceMatchingCallback(m,matched,NULL);
     IOHIDManagerRegisterDeviceRemovalCallback(m,removed,NULL);
     IOHIDManagerScheduleWithRunLoop(m,CFRunLoopGetCurrent(),kCFRunLoopDefaultMode);
-    if (IOHIDManagerOpen(m,0)!=kIOReturnSuccess) {CFRelease(m);return 2;}
+    IOReturn openResult=IOHIDManagerOpen(m,0);
+    if (openResult!=kIOReturnSuccess) {
+        fprintf(stderr,"HID manager open failed: 0x%08x\n",(unsigned int)openResult);
+        IOHIDManagerUnscheduleFromRunLoop(m,CFRunLoopGetCurrent(),kCFRunLoopDefaultMode);
+        CFRelease(m);return 2;
+    }
     puts("{\"kind\":\"ready\"}");
     CFRunLoopRun();
     IOHIDManagerUnscheduleFromRunLoop(m,CFRunLoopGetCurrent(),kCFRunLoopDefaultMode);

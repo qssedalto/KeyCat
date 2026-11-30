@@ -275,7 +275,7 @@
   const MUSIC_IDLE = 5;
   function beatPhase(t) { return S.musicPhase + (t - S.musicPhaseAt) * S.musicBPM / 60; }
   function applyDeskVisibility() {
-    const hidden = false || S.musicListening;
+    const hidden = !!window.DeskCatNintendo?.showController || S.musicListening;
     keyboard.group.visible = !hidden && opts.role !== 'mouse';
     mouseProp.setVisible(!hidden && opts.role !== 'keys');
   }
@@ -297,12 +297,7 @@
       S.keysQuietSince = t;
       S.sleep = 0;
       P.lie.set(0); P.melt.set(0); P.doze.set(0); P.tailLie.set(0);
-      endPlay();
-      keyboard.releaseAll();
-      for (const p of Object.values(paws)) { p.key = null; p.down = false; p.t0 = -100; }
-      Object.assign(tailTap, {key:null, t0:-100, down:false, landAt:-100, reach:0, from:0, hover:0.12});
-      for (const p of popups) { scene.remove(p.sprite); p.sprite.material.dispose(); }
-      popups.length = 0; stableScrollPopup = null; stableScrollKind = null;
+      clearDeskInputVisuals();
       clearSpeechBubble();
     }
     S.busyUntil = Math.max(S.busyUntil, t + 1);
@@ -321,7 +316,7 @@
     const forced = t < S.musicForcedUntil;
     const idle = native ? S.nativeMusicIdle + Math.max(0,t-S.nativeMusicAt) : t-S.lastDeskInput;
     const held = native ? S.nativeMusicHeld : (S.deskMouseDown || S.deskKeys.size || S.rawPadActive);
-    const game = false;
+    const game = !!window.DeskCatNintendo?.showController;
     const wanted = S.musicPlaying && !opts.privacy && !game &&
       (S.musicLocked || forced || (!held && !S.petting && idle >= MUSIC_IDLE));
     setListening(wanted, t);
@@ -338,13 +333,36 @@
     }
   }
 
-  function mousing(t) { return !S.musicListening && !S.asleep && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
+  function mousing(t) { return !S.musicListening && !S.asleep && !window.DeskCatNintendo?.showController && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
   // Lying over the keys to make you take a break: your keys still go in under it, its paws stay put.
   function blocking() { return !!S.nag; }
   // 敲键盘 (see `update`) holds down one key at a time; whatever ends the play lets it back up,
   // or the key stays down and its label never fades.
   function releasePlayKey(pl) { pl.up.k.down = false; paws[pl.up.side].down = false; pl.up = null; }
   function endPlay() { if (S.play && S.play.up) releasePlayKey(S.play); S.play = null; }
+
+  let nudgeReleaseTimer = null;
+  // The controller owns the paws. Release visual keyboard state without touching
+  // native listeners, real input counters, or the physical Caps Lock state.
+  function clearDeskInputVisuals() {
+    if (nudgeReleaseTimer !== null) {
+      clearTimeout(nudgeReleaseTimer);
+      nudgeReleaseTimer = null;
+    }
+    endPlay();
+    keyboard.releaseAll();
+    for (const p of Object.values(paws)) {
+      p.key = null; p.down = false; p.t0 = -100;
+    }
+    Object.assign(tailTap, {key:null, t0:-100, down:false, landAt:-100, reach:0, from:0, hover:0.12});
+    for (const p of popups) {
+      scene.remove(p.sprite);
+      p.sprite.material.dispose();
+    }
+    popups.length = 0;
+    stableScrollPopup = null;
+    stableScrollKind = null;
+  }
   // Holding a paw up at you because you typed while it has the keyboard (see `key`).
   const STOP_HOLD = 1.1;
   function stopping(t) { return !!S.stop && t - S.stop.last < STOP_HOLD && S.lying && S.lieAt === 'board' && !S.lying.up; }
@@ -376,6 +394,12 @@
     if (opts.role === 'mouse') { if (down) wake(t); return; }
     const k = keyboard.resolve(code);
     if (!k) return;
+    if (window.DeskCatNintendo?.showController) {
+      // Real keys are still counted above and by the native statistics collector.
+      // Never leave a hidden key in a visually pressed state.
+      k.down = false;
+      return;
+    }
     // Caps lock sends no key-up on the Mac (it is often the input source switch too); let it
     // spring back by itself, whatever the press ends up doing, or its label never fades.
     if (
@@ -865,6 +889,7 @@
   }
 
   function popup(k, t, side, label = k.label, symbol = null, code = null) {
+    if (window.DeskCatNintendo?.showController) return;
 
     if (
       k.code === 'CapsLock' &&
@@ -1501,6 +1526,29 @@
   // A strike is scripted (it has to land on time); every other paw move goes through the paw's
   // spring so it eases out, carries momentum from the strike, and settles with a small bob.
   function updatePaw(name, paw, t, dt) {
+    if (window.DeskCatNintendo?.showController && K.nintendoProp) {
+      paw.spring.hz = K.nintendoProp.pawTarget(paw.side, tmp);
+      paw.spring.damping = 0.94;
+      paw.pos.copy(paw.spring.step(tmp, dt));
+      paw.last.copy(paw.pos);
+      paw.hang = 0;
+      paw.limp = 0;
+      paw.elbow.k = 0;
+      paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
+      const gripping = window.DeskCatNintendo.state.pose === 'grip';
+      const active = K.nintendoProp.pawIsActive(paw.side);
+      // The idle wrist hangs naturally by the chest; only active paws point at the controls.
+      // Match the top of the paw to the tilted faceplate on reach, and
+      // keep its relaxed wrist pointing down instead of turning up at the viewer.
+      if (gripping) {
+        paw.aim.toes.lerp(tmp2.set(-paw.side*.85,-.10,.53).normalize(),approach(14,dt));
+        paw.aim.top.lerp(tmp2.set(0,1,0),approach(12,dt));
+      } else {
+        paw.aim.toes.lerp(tmp2.set(-paw.side*(active? .10:.04),active?-.35:-.78,active? .94:.63).normalize(),approach(14,dt));
+        paw.aim.top.lerp(tmp2.set(0,active? .94:.63,active? .35:.78).normalize(),approach(12,dt));
+      }
+      return;
+    }
     const k = paw.key;
     const strikeAge = t - paw.t0;
     if (k && (paw.down || strikeAge < paw.dur + 0.06)) {
@@ -1581,6 +1629,7 @@
   // MARK: Scenes
 
   function startScene(kind, t, extra = {}) {
+    if (kind === 'nudge' && window.DeskCatNintendo?.showController) return;
     const dur = { push: 7.2, stretch: 2.4, nudge: 2.6, swat: 1 }[kind];
     S.scene = { kind, t0: t, dur, ...extra };
     if (kind === 'push') planPush(S.scene, t, freshPush());
@@ -1738,6 +1787,7 @@
   // The cat presses a key by itself, or pats the space bar with its tail, then looks at you: are
   // you going to pay it some attention?
   function updateNudge(sc, t) {
+    if (window.DeskCatNintendo?.showController) return;
     const age = t - sc.t0;
     if (!sc.pressed && age > 0.2) {
       sc.pressed = true;
@@ -1746,7 +1796,12 @@
         const k = keyboard.randomLetter();
         const paw = strike(k, mousing(t) || keyboard.leftHand(k.code) ? 'R' : 'L', t);
         if (!opts.privacy) popup(k, t, paw.side);
-        setTimeout(() => { k.down = false; if (paw.key === k) paw.down = false; }, 130);
+        if (nudgeReleaseTimer !== null) clearTimeout(nudgeReleaseTimer);
+        nudgeReleaseTimer = setTimeout(() => {
+          nudgeReleaseTimer = null;
+          k.down = false;
+          if (paw.key === k) paw.down = false;
+        }, 130);
       }
     }
     if (!sc.said && age > 0.8) { sc.said = true; say('喵?', 1.8); }
@@ -1762,12 +1817,38 @@
 
   // MARK: Frame
 
+  let controllerWasShown = false;
   function update(t, dt) {
+    const controllerShown = !!window.DeskCatNintendo?.showController;
+    if (controllerShown !== controllerWasShown) {
+      controllerWasShown = controllerShown;
+      if (controllerShown) setListening(false, t);
+      applyDeskVisibility();
+      clearDeskInputVisuals();
+      S.keysQuietSince = t;
+      if (controllerShown) {
+        wake(t);
+        if (S.scene?.kind === 'nudge') endScene(t, true);
+        S.lying = null;
+        S.stretchUntil = 0;
+        S.stop = null;
+        P.lie.set(0); P.melt.set(0); P.doze.set(0);
+      } else {
+        // Rebuild the persistent indicator from actual Caps Lock state only.
+        renderCapsLockState();
+      }
+    }
+    if (K.nintendoProp) K.nintendoProp.update(dt, controllerShown);
+    if (controllerShown) {
+      S.asleep = false;
+      S.lastInput = t;
+      S.busyUntil = Math.max(S.busyUntil, t + 0.15);
+    }
     updateMusicPose(t);
     const idle = t - S.lastInput;
     const wall = Date.now(), wallDt = clamp((wall - S.lastWall) / 1000, 0, 5);
     S.lastWall = wall;
-    if (!S.musicListening && !S.asleep && !S.petting && !S.nag && !S.mouseDown &&
+    if (!controllerShown && !S.musicListening && !S.asleep && !S.petting && !S.nag && !S.mouseDown &&
         !S.rawPadActive && !S.deskKeys.size && idle > opts.sleepAfter) {
       S.asleep = true;
       S.act = null;
@@ -1798,7 +1879,7 @@
     updateCup(t, dt);
     updatePaw('L', paws.L, t, dt);
     updatePaw('R', paws.R, t, dt);
-    updateTailTap(t, dt);
+    if (!controllerShown) updateTailTap(t, dt);
 
     // Excitement: how busy the last two seconds were.
     while (S.strokes.length && t - S.strokes[0] > 2) S.strokes.shift();
@@ -1915,7 +1996,7 @@
 
     // Over the keys: to make you take a break, or asleep there after a long while alone.
     let lieWant = null;
-    if (!S.musicListening && (S.nag || (S.asleep && S.sleepPose === 'board'))) lieWant = 'board';
+    if (!S.musicListening && !controllerShown && (S.nag || (S.asleep && S.sleepPose === 'board'))) lieWant = 'board';
     if (lieWant && lieWant !== S.lieAt && P.lie.x > 0.05) lieWant = null;     // get up first, then move
     else if (lieWant) S.lieAt = lieWant;
     if (lieWant && (!S.lying || S.lying.up)) S.lying = { at: lieWant, t0: t, calm: S.asleep };
@@ -1950,7 +2031,8 @@
     P.doze.step(S.asleep && (!LS || (LS.landed && t - LS.landed >= 1)) ? 1 : 0, dt);
     P.tailLie.step(P.lie.x, dt);
     const lie = clamp(P.lie.x, 0, 1.12);
-    if (S.lying) S.busyUntil = Math.max(S.busyUntil, t + 0.5);
+    // A settled sleeping pose is not an interaction: keep breathing at idle cadence.
+    if (S.lying && (!S.asleep || S.lying.up || !S.lying.landed || t - S.lying.landed < 2 || P.melt.x < 0.95)) S.busyUntil = Math.max(S.busyUntil, t + 0.5);
     sc = S.scene;
     const scU = sc ? (t - sc.t0) / sc.dur : 0;
 
@@ -2002,7 +2084,7 @@
       S.busyUntil = Math.max(S.busyUntil, t + (S.act ? S.act.dur : 1) + 0.8);
     }
     // Only using the mouse for a long while, it comes looking for attention.
-    if (!S.musicListening && !sc && TUNING.needyAfter > 0 && !quiet && !S.asleep && !S.nag && opts.role !== 'mouse' && t - S.lastMouse < 5
+    if (!S.musicListening && !controllerShown && !sc && TUNING.needyAfter > 0 && !quiet && !S.asleep && !S.nag && opts.role !== 'mouse' && t - S.lastMouse < 5
       && t - S.keysQuietSince > TUNING.needyAfter * 60 && t > S.nextNudge) {
       S.nextNudge = t + TUNING.needyAfter * 60;
       S.keysQuietSince = t;
@@ -2015,7 +2097,7 @@
     const scEnv = sc ? smooth(0, 0.15, scU) * (1 - smooth(0.85, 1, scU)) : 0;
 
     // Body: the haunches stay planted; the spine bends towards whatever the busy paw reaches for.
-    const striking = Object.values(paws).find(p => p.key && (p.down || t - p.t0 < 0.3));
+    const striking = !controllerShown && Object.values(paws).find(p => p.key && (p.down || t - p.t0 < 0.3));
     let shift = 0, hunch = 0, squash = 0;
     const push = sc && sc.kind === 'push' ? beatOf(sc, t) : null;
     // Reaching for the cup counts from the lift until it has watched the cup go.
@@ -2038,7 +2120,7 @@
       hunch = 0.16;
     }
     // A burst of typing settles the cat into a rounder, lower loaf over the keys.
-    if (t - S.lastKey < 1.2) { hunch = Math.max(hunch, 0.12 + 0.06 * busyness); squash = Math.max(squash, 0.09 + 0.04 * busyness); }
+    if (!controllerShown && t - S.lastKey < 1.2) { hunch = Math.max(hunch, 0.12 + 0.06 * busyness); squash = Math.max(squash, 0.09 + 0.04 * busyness); }
     hunch += 0.1 * S.sleep;
     squash += 0.08 * S.sleep;
     // Yawning it stretches up tall.
@@ -2062,7 +2144,7 @@
     if (sc && sc.kind === 'stretch') { hunch += 0.3 * scEnv; squash += 0.12 * scEnv; }
     // 敲键盘: settled on the keys and left alone a while, it has a go at typing itself, both paws
     // pattering on the keys, eyes squeezed shut with glee. Your typing stops it.
-    const hogging = !!(S.nag && S.lying && S.lying.landed && !S.lying.up && S.lieAt === 'board' && P.melt.x > 0.85);
+    const hogging = !controllerShown && !!(S.nag && S.lying && S.lying.landed && !S.lying.up && S.lieAt === 'board' && P.melt.x > 0.85);
     if (hogging && !S.play && t - S.lastUserKey > 6 && t - S.lying.landed > 8 && t > S.nextPlay) {
       S.play = { t0: t, dur: 2.6, next: t + 0.15, side: 'L', up: null };
       S.nextPlay = t + mix(14, 22, Math.random());
@@ -2104,10 +2186,11 @@
     const innocent = push && push.b.kind === 'innocent';
     if (S.purr > 0.6) squash += 0.015 * Math.sin(S.breath * Math.PI * 4);
     P.padLean.step(padPose ? 1 : 0, dt);
-    P.shift.step(shift, dt);
-    P.hunch.step(hunch, dt);
+    // Keep shoulders quiet while gripping; keyboard/pointer monitoring stays active.
+    P.shift.step(controllerShown ? 0 : shift, dt);
+    P.hunch.step(controllerShown ? 0.06 : hunch, dt);
     P.squash.damping = (S.asleep || S.sleep > 0.05 || S.lying) ? 1 : 0.55;
-    P.squash.step(squash, dt);
+    P.squash.step(controllerShown ? 0 : squash, dt);
     P.flinch.step(0, dt);
     // Integrate frequency into phase. Multiplying absolute uptime by a changing
     // frequency causes violent apparent vibration after the app has run a while.
@@ -2368,7 +2451,14 @@
       fx.sprite.scale.set(s, s, 1);
       fx.sprite.material.opacity = fx.kind === 'bang' ? 1 - smooth(0.5, 1, u) : fx.kind === 'dust' ? 0.9 * (1 - u) : 1 - smooth(0.6, 1, u);
     }
-    for (const arm of cat.arms) { const p = arm.s < 0 ? paws.L : paws.R; cat.updateArm(arm, p.pos, p.limp, p.elbow, p.aim); }
+    for (const arm of cat.arms) {
+      const p = arm.s < 0 ? paws.L : paws.R;
+      const precision = controllerShown && window.DeskCatNintendo.state.pose === 'float' ? 1 : 0;
+      p.controllerPrecision = mix(p.controllerPrecision || 0, precision, approach(12,dt));
+      const reaching = precision && K.nintendoProp.pawIsActive(p.side) ? 1 : 0;
+      p.controllerReach = mix(p.controllerReach || 0,reaching,approach(16,dt));
+      cat.updateArm(arm,p.pos,p.limp,p.elbow,p.aim,p.controllerPrecision,p.controllerReach);
+    }
 
     for (let i = popups.length - 1; i >= 0; i--) {
       const p = popups[i], age = t - p.t0;
@@ -2386,7 +2476,7 @@
       p.sprite.material.opacity =
         fade * (p.capsPending ? 0.55 : 1);
 
-      if (fade <= 0) { scene.remove(p.sprite); popups.splice(i, 1); }
+      if (fade <= 0) { scene.remove(p.sprite); p.sprite.material.dispose(); popups.splice(i, 1); }
     }
 
     layoutKeyPopups();
@@ -2453,7 +2543,7 @@
       if (age > 2.6) { scene.remove(z.sprite); zs.splice(i, 1); }
     }
 
-    if (pet || popups.length || zs.length || effects.length || cross > 0.02 || S.sleep > 0.02 && S.sleep < 0.98 || t - S.wakeAt < 0.7 || S.scene) {
+    if (pet || popups.length || effects.length || cross > 0.02 || S.sleep > 0.02 && S.sleep < 0.98 || t - S.wakeAt < 0.7 || S.scene) {
       S.busyUntil = Math.max(S.busyUntil, t + 0.5);
     }
     if (opts.persist) life.tick();
@@ -2527,31 +2617,51 @@
     }
   }
 
-  let last = now(), frame = 0;
+  let last = now(), frameTimer = null, frameRAF = null;
+  const animationBusy = t => !!(window.DeskCatNintendo?.showController || controllerWasShown ||
+    S.musicListening || (S.sleep > 0.01 && S.sleep < 0.99) ||
+    (P.lie.x > 0.01 && P.lie.x < 0.99) || !!(S.lying && S.lying.up) || t - S.wakeAt < 2 || t < S.busyUntil || S.rec || bubble || systemBubble || clipboardFeedback);
+  function requestFrame(immediate = false) {
+    if (frozen !== null || frameRAF !== null) return;
+    if (frameTimer !== null) {
+      if (!immediate) return;
+      clearTimeout(frameTimer);
+      frameTimer = null;
+    }
+    const t = now();
+    const fps = animationBusy(t) ? 60 : 15;
+    // Idle: avoid waking JavaScript on every display refresh just to discard a frame.
+    const delay = immediate || fps === 60 ? 0 : Math.max(0, (1 / fps - (t - last)) * 1000 - 10);
+    const queue = () => {
+      frameTimer = null;
+      frameRAF = requestAnimationFrame(() => { frameRAF = null; loop(); });
+    };
+    if (delay > 0) frameTimer = setTimeout(queue, delay);
+    else queue();
+  }
   function loop() {
-    requestAnimationFrame(loop);
-    S.ticks = (S.ticks || 0) + 1;
     if (frozen !== null) return;
     const t = now();
+    // Do not double the rendering load on 120 Hz displays.
+    if (t - last < 1 / 60 - 0.002) { requestFrame(); return; }
     const dt = Math.min(0.1, t - last);
-    const transitioning = (S.sleep > 0.01 && S.sleep < 0.99) ||
-      (P.lie.x > 0.01 && P.lie.x < 0.99) || !!(S.lying && S.lying.up) ||
-      t - S.wakeAt < 2;
-    const busy = transitioning || t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
-    // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
-    if (!busy && ++frame % 3 !== 0) return;
+
     last = t;
+    S.ticks = (S.ticks || 0) + 1;
     update(t, dt);
     renderer.render(scene, camera);
     reportFeedbackGeometry();
     if (S.rec) capture(t);
     if (S.cursor) {
-      const hit = hitTest(S.cursor.x, S.cursor.y);
+      const { x, y } = S.cursor;
+      // Never raycast a pointer outside the panel; still publish the transition to none.
+      const hit = x >= 0 && y >= 0 && x < window.innerWidth && y < window.innerHeight ? hitTest(x, y) : 'none';
       if (hit !== S.hit) {
         S.hit = hit;
         post({ hit });
       }
     }
+    requestFrame();
   }
 
   // Runs a test from the 调节 window, or a check in dev.
@@ -2579,6 +2689,7 @@
   function showMousePopup(kind, label, symbol) {
     deskActivity();
     if (S.musicListening) return;
+    if (window.DeskCatNintendo?.showController) return;
     const isScroll =
       /^(?:Pad)?Scroll(?:Up|Down|Left|Right)$/.test(kind);
 
@@ -2728,6 +2839,7 @@
   function renderCapsLockState() {
 
     const wanted =
+      !window.DeskCatNintendo?.showController &&
       !S.musicListening && !opts.privacy &&
       opts.role !== 'mouse' &&
       (
@@ -2871,6 +2983,7 @@
       S.pointerDevice = source === 'trackpad' ? 'trackpad' : 'mouse';
     },
     mousePopup(kind, label, symbol = null) {
+      if (window.DeskCatNintendo?.showController) return;
       showMousePopup(kind, label, symbol);
     },
     key(code, down, symbol = null, systemFunction = false) { key(code, down, symbol, systemFunction); },
@@ -3117,6 +3230,17 @@
     hitTest,
     state: S,
   };
+
+  // Native input can wake an idle render immediately. Keep a single pending frame.
+  for (const name of Object.keys(window.cat)) {
+    const handler = window.cat[name];
+    if (typeof handler !== 'function' || name === 'hitTest') continue;
+    window.cat[name] = function (...args) {
+      const result = handler.apply(this, args);
+      if (animationBusy(now())) requestFrame(true);
+      return result;
+    };
+  }
 
   // Holiday outfit from today's date, unless switched off (`festival: false`) or forced (`outfit`).
   function applyOutfit() {

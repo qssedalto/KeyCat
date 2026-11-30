@@ -15,6 +15,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         if window == nil { build() }
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+        refreshController()
     }
 
     private func build() {
@@ -41,11 +42,59 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         guard let app, let data = try? JSONSerialization.data(withJSONObject: app.tune),
               let json = String(data: data, encoding: .utf8) else { return }
         webView.evaluateJavaScript("initTune(\(json))", completionHandler: nil)
+        refreshController()
     }
 
+    func refreshController() {
+        guard let app, let view else { return }
+        let state: [String:Any] = [
+            "busy":app.nintendoDiagnosticBusy,
+            "result":app.nintendoResult,
+            "keyboardCompatibility":app.nintendoKeyboardCompatibility,
+            "keyboardPermission":app.nintendoKeyboardPermission,
+            "keyboardSwapAB":app.nintendoKeyboardSwapAB,
+            "keyboardSwapXY":app.nintendoKeyboardSwapXY,
+            "inputPreference":app.nintendoInputPreference,
+            "inputSource":app.nintendoInputSource
+        ]
+        guard let bytes = try? JSONSerialization.data(withJSONObject:state),
+              let json = String(data:bytes,encoding:.utf8) else { return }
+        view.evaluateJavaScript("window.initControllerSettings?.(\(json))", completionHandler:nil)
+        refreshPhysicalButtons()
+    }
+
+    func refreshPhysicalButtons() {
+        guard let app, let view, window?.isVisible == true else { return }
+        let state: [String:Any] = ["connected":app.nintendoConnected,
+            "buttons":app.privacy ? [] : app.nintendoPhysicalButtons.sorted(),"private":app.privacy]
+        guard let data = try? JSONSerialization.data(withJSONObject:state),
+              let json = String(data:data,encoding:.utf8) else { return }
+        view.evaluateJavaScript("window.showPhysicalButtons?.(\(json))",completionHandler:nil)
+    }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let app, let body = message.body as? [String: Any] else { return }
-        if let change = body["tune"] as? [String: Any] {
+        if let controller = body["controller"] as? [String:Any] {
+            // Only local main-frame settings may launch Steam or reconnect the native observer.
+            guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true else { return }
+            if controller["steamDirect"] as? Bool == true {
+                app.launchNintendoDirectSteam()
+            } else if let mode = controller["inputPreference"] as? String {
+                app.nintendoInputPreference=mode
+            } else if let enabled = controller["keyboardCompatibility"] as? Bool {
+                app.nintendoKeyboardCompatibility = enabled
+            } else if let enabled = controller["keyboardSwapAB"] as? Bool {
+                app.nintendoKeyboardSwapAB = enabled
+            } else if let enabled = controller["keyboardSwapXY"] as? Bool {
+                app.nintendoKeyboardSwapXY = enabled
+            } else if controller["keyboardPermission"] as? Bool == true {
+                app.requestNintendoKeyboardPermission()
+            } else if controller["reconnect"] as? Bool == true {
+                app.reconnectNintendoInput()
+            } else if controller["switch2TransportCheck"] as? Bool == true {
+                app.runNintendoSwitch2TransportCheck()
+            }
+            refreshController()
+        } else if let change = body["tune"] as? [String: Any] {
             var tune = app.tune
             for (key, value) in change { tune[key] = value }
             app.tune = tune
