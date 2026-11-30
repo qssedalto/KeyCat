@@ -17,6 +17,17 @@ final class DeskCatCaptureController {
     private var lastShortcut: TimeInterval = -100
     private var stopping = false
 
+    // Use macOS's camera shutter, never the invalid-action alert beep.
+    private lazy var shutterSound: NSSound? = {
+        let folder = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/"
+        for filename in ["Screen Capture.aif", "Grab.aif"] {
+            if let sound = NSSound(contentsOfFile: folder + filename, byReference: true) {
+                return sound
+            }
+        }
+        return nil
+    }()
+
     init(app: AppDelegate) { self.app = app }
 
     var shortcutEnabled: Bool {
@@ -131,7 +142,10 @@ final class DeskCatCaptureController {
             let key = "capture.successCount"
             app.defaults.set(app.defaults.integer(forKey: key) + 1, forKey: key)
         }
-        if completionSound { NSSound.beep() }
+        if completionSound, let sound = shutterSound {
+            if sound.isPlaying { sound.stop() }
+            sound.play()
+        }
         app?.systemFeedback("截图已固定", kind: "system")
     }
 

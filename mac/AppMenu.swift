@@ -90,7 +90,7 @@ extension AppDelegate {
         menu.addItem(group("截图与悬浮卡片", [
             item("局部截图（Fn + F3）") { $0.screenshots.capture() },
             toggle("启用 Fn + F3", screenshots.shortcutEnabled) { $0.screenshots.shortcutEnabled.toggle() },
-            toggle("截图完成提示音（系统提示音）", screenshots.completionSound) { $0.screenshots.completionSound.toggle() },
+            toggle("截图完成提示音（系统快门声）", screenshots.completionSound) { $0.screenshots.completionSound.toggle() },
             item("显示全部截图卡片") { $0.screenshots.showAll() },
             item("隐藏全部截图卡片") { $0.screenshots.hideAll() },
             toggle("卡片鼠标穿透", screenshots.clickThrough) { $0.screenshots.clickThrough.toggle() },
