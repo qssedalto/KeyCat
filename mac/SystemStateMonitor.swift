@@ -11,6 +11,8 @@ final class DeskCatSystemStateMonitor {
     private var lastUIPoll: TimeInterval = -100
     private var lastSpotlightPoll: TimeInterval = -100
     private var focus: String?
+    private var focusWasCustom = false
+    private var readWasCustom = false
     private var focusKnown = false
     private var focusRequestedUntil: TimeInterval = 0
     private var mission: Bool?
@@ -146,7 +148,7 @@ final class DeskCatSystemStateMonitor {
     private func reset() {
         snapshot.removeAll(); snapshotAt = -100
         hiddenWindows.removeAll(); desktopPending = nil; desktopClickUntil = 0
-        focusKnown = false; focus = nil; focusRequestedUntil = 0
+        focusKnown = false; focus = nil; focusRequestedUntil = 0; focusWasCustom = false; readWasCustom = false
         focusSignal = nil; focusSignalAt = -100; focusSignalApplied = false
         mission = nil; spotlight = nil; missionUntil = 0; spotlightUntil = 0
         spotlightRequested = false; spotlightMissingSince = nil; spotlightRects.removeAll()
@@ -157,6 +159,7 @@ final class DeskCatSystemStateMonitor {
     // Known, readable assertion records only; never write private system databases.
     private func readFocus() -> (known: Bool, name: String?) {
         focusReadError = ""
+        readWasCustom = false
         let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/DoNotDisturb/DB")
         func root(_ file: String) -> [String: Any]? {
             do {
@@ -192,6 +195,9 @@ final class DeskCatSystemStateMonitor {
             focusReadError = "Assertions.json: active mode ambiguous"; return (false, nil)
         }
         if id == "com.apple.donotdisturb.mode.default" { return (true, "勿扰模式") }
+        // Only a positively identified non-system mode is optional. Unknown or
+        // built-in Apple modes keep their existing behavior.
+        readWasCustom = !id.hasPrefix("com.apple.")
         if let configs = root("ModeConfigurations.json")?["modeConfigurations"] as? [String: Any],
            let config = configs[id] as? [String: Any], let mode = config["mode"] as? [String: Any],
            let name = mode["name"] as? String, !name.isEmpty { return (true, String(name.prefix(24))) }
@@ -209,19 +215,21 @@ final class DeskCatSystemStateMonitor {
         if state.known, recentSignal == nil || (state.name != nil) == recentSignal {
             lastFocusDebug = false
             let upgrading = recentSignal != nil && focusSignalApplied && focus == "专注模式" && state.name != nil
+            let allowCurrent = !readWasCustom || DeskCatFeatures.enabled(.customFocus)
+            let allowPrevious = !focusWasCustom || DeskCatFeatures.enabled(.customFocus)
             if focusKnown, state.name != focus, !upgrading {
-                if let name = state.name { say("已打开" + name, "focus") }
-                else if let previous = focus { say("已关闭" + previous, "focusOff") }
+                if let name = state.name { if allowCurrent { say("已打开" + name, "focus") } }
+                else if let previous = focus, allowPrevious { say("已关闭" + previous, "focusOff") }
                 focusRequestedUntil = 0
             } else if !focusKnown, recentSignal != nil || (focusRequestedUntil > 0 && t >= focusRequestedUntil) {
-                say(state.name.map { "已打开" + $0 } ?? "专注模式未开启", state.name == nil ? "focusOff" : "focus")
+                if allowCurrent { say(state.name.map { "已打开" + $0 } ?? "专注模式未开启", state.name == nil ? "focusOff" : "focus") }
                 focusRequestedUntil = 0
             } else if focusRequestedUntil > 0, t >= focusRequestedUntil {
-                say(state.name.map { $0 + "已打开" } ?? "专注模式未开启", state.name == nil ? "focusOff" : "focus")
+                if allowCurrent { say(state.name.map { $0 + "已打开" } ?? "专注模式未开启", state.name == nil ? "focusOff" : "focus") }
                 focusRequestedUntil = 0
             }
             if recentSignal != nil { focusSignalApplied = true }
-            focus = state.name; focusKnown = true
+            focus = state.name; focusWasCustom = readWasCustom; focusKnown = true
             return
         }
         if !lastFocusDebug {
@@ -238,7 +246,7 @@ final class DeskCatSystemStateMonitor {
             if !focusKnown || (focus != nil) != signal || focusRequestedUntil > 0 {
                 say(signal ? "已打开专注模式" : "已关闭专注模式", signal ? "focus" : "focusOff")
             }
-            focus = next; focusKnown = true; focusSignalApplied = true; focusRequestedUntil = 0
+            focus = next; focusWasCustom = false; focusKnown = true; focusSignalApplied = true; focusRequestedUntil = 0
             return
         }
         if focusRequestedUntil > 0, t >= focusRequestedUntil {

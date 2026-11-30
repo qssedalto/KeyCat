@@ -1,4 +1,5 @@
 import Cocoa
+import CoreGraphics
 
 // Optional extension policy. Existing user consent, privacy gates and system
 // permissions remain authoritative. No preference is migrated or deleted.
@@ -31,6 +32,7 @@ enum DeskCatFeature: String, CaseIterable {
     case missionControl
     case showDesktop
     case screenLock
+    case customFocus
     case dictation
     case mediaFeedback
     case systemFeedbackOverlay
@@ -145,6 +147,7 @@ enum DeskCatFeatures {
 
     static func allowsMetric(_ category: String, source: String) -> Bool {
         if category.hasPrefix("app_input_") { return enabled(.appInputStatistics) && enabled(.inputStatistics) }
+        if category.hasPrefix("app_event_window_") || ["app_event_layout", "app_event_native_layout", "app_event_layout_v8", "app_event_minimize", "app_event_restore", "app_event_maximize", "app_event_fullscreen", "app_event_normal", "app_event_folder"].contains(category) { return enabled(.windowActivity) }
         if category.hasPrefix("app_") { return enabled(.appActivity) }
         if source.hasPrefix("character_daily_") { return enabled(.characterStatistics) }
         switch category {
@@ -215,16 +218,19 @@ extension AppDelegate {
             if !DeskCatFeatures.enabled(.musicAudio) { setMusicAudio(false) }
             publishMusicPresentation()
         case .capture, .captureCards:
+            screenshots.refreshClickThroughPolicy()
             if !DeskCatFeatures.enabled(.captureCards) {
                 screenshots.cancelSelection()
                 // Unsaved cards remain in memory; never destroy them on disable.
             }
         case .cardClickThrough:
             screenshots.refreshClickThroughPolicy()
+        case .ocr, .ocrEditing:
+            screenshots.refreshOCRPolicy()
         case .screenshotOrganizer, .cameraOrganizer, .cloudImageDownloads, .imageOrganizeNow:
             DeskCatImageOrganizer.shared.scanNow()
         case .backup, .autoBackup, .clipboardHistory, .clipboardMirror:
-            archiveController.start()
+            archiveController.refreshOptionalPolicy()
         case .systemVolume, .systemBrightness, .monitorControl:
             adjustmentMonitor.reset()
         case .characterPresentation:

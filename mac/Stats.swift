@@ -100,6 +100,7 @@ final class StatsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         if let save = body["save"] as? [String: Any], let name = save["name"] as? String, let base64 = save["base64"] as? String {
             app.saveToPictures(name: name, base64: base64)
         } else if let request = body["features"] as? [String: Any] {
+            guard message.frameInfo.isMainFrame else { return }
             let action = request["action"] as? String ?? "status"
             if action == "set", let raw = request["id"] as? String,
                let id = DeskCatFeature(rawValue: raw), let on = request["enabled"] as? Bool {

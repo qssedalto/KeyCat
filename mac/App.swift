@@ -958,7 +958,7 @@ extension AppDelegate {
             return
         }
 
-        let presentation = DeskCatFeatures.enabled(.keyboardAdvanced) ? functionKeyPresentation(code, fnOverride: fnOverride) : "null"
+        let presentation = functionKeyPresentation(code, fnOverride: fnOverride)
         let systemKey = presentation != "null" && (code == "ScreenLock" || (code.hasPrefix("F") && Int(code.dropFirst()) != nil))
         if systemKey, ["F1", "F2", "F10", "F11", "F12"].contains(code) {
             adjustmentMonitor.request(code)
@@ -981,7 +981,7 @@ extension AppDelegate {
         }
         keyEvents += 1
 
-        js("cat.key('\(code)',true,\(systemKey ? "null" : presentation),\(systemKey))")
+        js("cat.key('\(code)',true,\(systemKey || !DeskCatFeatures.enabled(.keyboardAdvanced) ? "null" : presentation),\(systemKey))")
 
         DispatchQueue.main.asyncAfter(
             deadline: .now() + 0.16

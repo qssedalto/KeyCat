@@ -38,6 +38,7 @@ final class DeskCatCaptureController {
     }
 
     func refreshClickThroughPolicy() { for card in cards.values { card.panel.ignoresMouseEvents = clickThrough } }
+    func refreshOCRPolicy() { for card in cards.values { card.refreshOCRPolicy() } }
 
     func shortcut() {
         guard DeskCatFeatures.enabled(.captureCards) else { return }
@@ -219,7 +220,7 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
         imageView.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         imageView.zoom = { [weak self] factor in self?.resize(factor) }
 
-        textView.isEditable = true
+        textView.isEditable = DeskCatFeatures.enabled(.ocrEditing)
         textView.isRichText = false
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
@@ -311,9 +312,11 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
         panel.alphaValue = opacities[opacityIndex]
     }
 
+    func refreshOCRPolicy() { textView.isEditable = DeskCatFeatures.enabled(.ocrEditing) }
+
     @objc private func ocr() {
         guard DeskCatFeatures.enabled(.ocr) else { return }
-        textView.isEditable = DeskCatFeatures.enabled(.ocrEditing)
+        refreshOCRPolicy()
         if hasText {
             let showingText = !scrollView.isHidden
             scrollView.isHidden = showingText

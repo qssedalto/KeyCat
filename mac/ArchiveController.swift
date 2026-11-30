@@ -904,9 +904,11 @@ private final class CatClipboardLibrary: @unchecked Sendable {
             try exec(db, "COMMIT"); committed = true
 
             do {
-                try exportOriginal(db, id: clipID)
-                if clip.kind == "files" && captureFailure == nil {
-                    _ = try materializeFileArchives(db, id: clipID, createdMS: observedMS)
+                if DeskCatFeatures.enabled(.clipboardMirror) {
+                    try exportOriginal(db, id: clipID)
+                    if clip.kind == "files" && captureFailure == nil {
+                        _ = try materializeFileArchives(db, id: clipID, createdMS: observedMS)
+                    }
                 }
             } catch {
                 throw CatLibraryError.message(
@@ -1071,6 +1073,11 @@ final class DeskCatArchiveController {
     func start() {
         schedule()
         startOriginalBackfill()
+    }
+
+    func refreshOptionalPolicy() {
+        if !DeskCatFeatures.enabled(.clipboardMirror) { originalsBackfillStarted = false }
+        start()
     }
 
     private func report(_ result: [String: Any]) { app?.stats.archiveResult(result) }
