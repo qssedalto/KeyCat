@@ -18,6 +18,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var tapRetry: Timer?
     var statusTimer: Timer?
     var eventTap: CFMachPort?
+    var captureShortcutFilterTap: CFMachPort?
+    var captureShortcutF3Consumed = false
     var keyboardAllowed = true
     var pendingDelta = CGPoint.zero
     var captureDistanceSamples: [DeskCatCaptureDistanceSample] = []
@@ -931,7 +933,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         CGEvent.tapEnable(tap: tap, enable: true)
         eventTap = tap
         startSpecialHID()
+        installCaptureShortcutFilter()
         return true
+    }
+
+    // Keep the original input monitor listen-only. A separate tail tap consumes
+    // just the enabled Fn+F3 shortcut after statistics/animation have observed it.
+    // If active interception is unavailable, normal keyboard monitoring remains usable.
+    func installCaptureShortcutFilter() {
+        guard captureShortcutFilterTap == nil else { return }
+        let mask = (CGEventMask(1) << CGEventType.keyDown.rawValue) | (CGEventMask(1) << CGEventType.keyUp.rawValue)
+        let refcon = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .tailAppendEventTap,
+                options: .defaultTap, eventsOfInterest: mask, callback: captureShortcutFilterCallback, userInfo: refcon) else {
+            log("DeskCat capture: shortcut suppression unavailable; Accessibility permission may be required")
+            return
+        }
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+        captureShortcutFilterTap = tap
     }
 
     func characterModifierScript(
@@ -984,6 +1005,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if isDown { heldModifiers.insert(keyCode) } else { heldModifiers.remove(keyCode) }
         handleKey(keyCode, down: isDown)
     }
+}
+
+// Only consume the physical F3 down/repeat/up sequence when Fn+F3 is enabled.
+private let captureShortcutFilterCallback: CGEventTapCallBack = { _, type, event, refcon in
+    guard let refcon else { return Unmanaged.passUnretained(event) }
+    let app = Unmanaged<AppDelegate>.fromOpaque(refcon).takeUnretainedValue()
+    let consume = MainActor.assumeIsolated { () -> Bool in
+        if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+            app.captureShortcutF3Consumed = false
+            if let tap = app.captureShortcutFilterTap { CGEvent.tapEnable(tap: tap, enable: true) }
+            return false
+        }
+        guard event.getIntegerValueField(.eventSourceUserData) != NintendoGameKeyboard.marker,
+              event.getIntegerValueField(.keyboardEventKeycode) == 99 else { return false }
+        if type == .keyUp {
+            let wasConsumed = app.captureShortcutF3Consumed
+            app.captureShortcutF3Consumed = false
+            return wasConsumed
+        }
+        guard type == .keyDown else { return false }
+        if app.captureShortcutF3Consumed { return true }
+        guard DeskCatFeatures.enabled(.captureCards), app.screenshots.shortcutEnabled,
+              event.flags.contains(.maskSecondaryFn) || app.heldModifiers.contains(63) else { return false }
+        app.captureShortcutF3Consumed = true
+        // The passive/HID path normally invokes this already; shortcut() deduplicates.
+        if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { app.screenshots.shortcut() }
+        return true
+    }
+    return consume ? nil : Unmanaged.passUnretained(event)
 }
 
 private let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
@@ -1221,7 +1271,7 @@ extension AppDelegate {
 
     func pulseSpecial(_ code: String, fnOverride: Bool? = nil) {
         // Both HID and CG callbacks can report the same physical F3.
-        if code == "F3", heldModifiers.contains(63) || CGEventSource.keyState(.combinedSessionState, key: 63) {
+        if code == "F3", fnOverride ?? (heldModifiers.contains(63) || CGEventSource.keyState(.combinedSessionState, key: 63)) {
             screenshots.shortcut()
         }
 

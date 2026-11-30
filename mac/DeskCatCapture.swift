@@ -17,6 +17,22 @@ final class DeskCatCaptureController {
     private var lastShortcut: TimeInterval = -100
     private var stopping = false
 
+    // The actual macOS screen-capture effect, not the current alert sound.
+    private lazy var shutterSound: NSSound? = {
+        let path = "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system/Screen Capture.aif"
+        return NSSound(contentsOfFile: path, byReference: false)
+    }()
+
+    private func playCompletionSound() {
+        guard completionSound else { return }
+        guard let sound = shutterSound else {
+            app?.log("DeskCat capture: native Screen Capture.aif is unavailable")
+            return
+        }
+        if sound.isPlaying { sound.stop() }
+        if !sound.play() { app?.log("DeskCat capture: could not play native shutter sound") }
+    }
+
     init(app: AppDelegate) { self.app = app }
 
     var shortcutEnabled: Bool {
@@ -137,7 +153,7 @@ final class DeskCatCaptureController {
             let key = "capture.successCount"
             app.defaults.set(app.defaults.integer(forKey: key) + 1, forKey: key)
         }
-        if completionSound { NSSound.beep() }
+        playCompletionSound()
         app?.systemFeedback("截图已固定", kind: "system")
     }
 
