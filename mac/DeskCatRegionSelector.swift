@@ -10,7 +10,7 @@ final class DeskCatRegionSelector {
     private var completion: ((CGImage?) -> Void)?
     private var screenObserver: NSObjectProtocol?
     private var workspaceObservers: [NSObjectProtocol] = []
-    private var cursorHidden = false
+    private var cursorOwned = false
 
     init(frames: [DeskCatFrozenScreen], completion: @escaping (CGImage?) -> Void) {
         self.frames = frames
@@ -59,10 +59,8 @@ final class DeskCatRegionSelector {
             panels.append(panel)
         }
         guard !panels.isEmpty else { cancel(); return }
-        // Hide the system cursor before showing any selection panel.
-        // The view also owns an invisible cursor rect, so AppKit cannot restore the arrow.
-        NSCursor.hide()
-        cursorHidden = true
+        // The normal crosshair is a real AppKit cursor, not a second software pointer.
+        cursorOwned = true
         // All snapshots have been captured before any overlay becomes visible.
         for panel in panels { panel.orderFrontRegardless() }
         let pointer = NSEvent.mouseLocation
@@ -94,12 +92,14 @@ final class DeskCatRegionSelector {
         screenObserver = nil
         for token in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         workspaceObservers.removeAll()
-        for panel in panels { panel.orderOut(nil); panel.close() }
+        for panel in panels {
+            (panel.initialFirstResponder as? DeskCatSelectionView)?.stopRefreshing()
+            panel.orderOut(nil); panel.close()
+        }
         panels.removeAll()
-        if cursorHidden {
+        if cursorOwned {
             NSCursor.arrow.set()
-            NSCursor.unhide()
-            cursorHidden = false
+            cursorOwned = false
         }
         done(image)
     }
@@ -115,17 +115,30 @@ private final class DeskCatSelectionPanel: NSPanel {
 private final class DeskCatSelectionView: NSView {
     private let frozen: DeskCatFrozenScreen
     private let imageLayer = CALayer()
-    private let horizontalGuide = CAShapeLayer()
-    private let verticalGuide = CAShapeLayer()
+    private let horizontalGuide = CALayer()
+    private let verticalGuide = CALayer()
     private let crosshair = CAShapeLayer()
-    private let selectionBorder = CAShapeLayer()
-    private let dimLayer = CAShapeLayer()
+    private let selectionBorder = CALayer()
+    private let dimLayers = (0..<4).map { _ in CALayer() }
     private let magnifierLayer = CALayer()
     private var guideBounds = CGRect.null
-    private var contrastCell: CGPoint?
+    private var refreshTimer: Timer?
+    private var layerUpdatePending = false
+    private var softwareCursor = false
+    private var lastSelectionRect = CGRect.null
+    private var lastShowingSelection = false
     private var lastMagnifierRect = CGRect.null
     private var lastMagnifierPoint: CGPoint?
     private let backingScale: CGFloat
+    // 21-point single-stroke cross: about 42 device pixels on a Retina display.
+    private static let nativeCrosshair = NSCursor(
+        image: NSImage(size: NSSize(width: 21, height: 21), flipped: false) { rect in
+            NSGraphicsContext.current?.cgContext.clear(rect)
+            NSColor.black.setFill()
+            NSBezierPath(rect: CGRect(x: 0, y: 10, width: 21, height: 1)).fill()
+            NSBezierPath(rect: CGRect(x: 10, y: 0, width: 1, height: 21)).fill()
+            return true
+        }, hotSpot: NSPoint(x: 10.5, y: 10.5))
     private static let invisibleCursor = NSCursor(
         image: NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
             NSGraphicsContext.current?.cgContext.clear(rect)
@@ -169,88 +182,153 @@ private final class DeskCatSelectionView: NSView {
     func installSelectionLayers() {
         guard let host = layer else { return }
         host.masksToBounds = true
-        for shape in [horizontalGuide, verticalGuide, crosshair, selectionBorder, dimLayer] {
-            shape.contentsScale = backingScale
-            shape.fillColor = nil
-            shape.lineCap = .butt
-            shape.isHidden = true
+        for sub in dimLayers {
+            sub.backgroundColor = NSColor.black.withAlphaComponent(0.24).cgColor
         }
-        dimLayer.fillColor = NSColor.black.withAlphaComponent(0.24).cgColor
-        dimLayer.fillRule = .evenOdd
-        selectionBorder.strokeColor = NSColor(white: 0.45, alpha: 1).cgColor
-        selectionBorder.lineWidth = 1 / backingScale
-        for guide in [horizontalGuide, verticalGuide] {
-            guide.strokeColor = NSColor(white: 0.48, alpha: 0.75).cgColor
-            guide.lineWidth = 1 / backingScale
-            guide.lineDashPattern = [3, 3]
-        }
+        selectionBorder.borderColor = NSColor(white: 0.45, alpha: 1).cgColor
+        selectionBorder.borderWidth = 1
         crosshair.strokeColor = NSColor.black.cgColor
-        crosshair.lineWidth = 1 / backingScale
+        crosshair.fillColor = nil
+        crosshair.lineWidth = 1
         let arms = CGMutablePath()
-        arms.move(to: CGPoint(x: 0, y: 10)); arms.addLine(to: CGPoint(x: 20, y: 10))
-        arms.move(to: CGPoint(x: 10, y: 0)); arms.addLine(to: CGPoint(x: 10, y: 20))
-        crosshair.bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
+        arms.move(to: CGPoint(x: 0, y: 10.5)); arms.addLine(to: CGPoint(x: 21, y: 10.5))
+        arms.move(to: CGPoint(x: 10.5, y: 0)); arms.addLine(to: CGPoint(x: 10.5, y: 21))
+        crosshair.bounds = CGRect(x: 0, y: 0, width: 21, height: 21)
         crosshair.path = arms
-        for sub in [dimLayer, selectionBorder, horizontalGuide, verticalGuide, crosshair, magnifierLayer] as [CALayer] {
+        let overlays: [CALayer] = dimLayers + [selectionBorder, horizontalGuide, verticalGuide, crosshair, magnifierLayer]
+        for sub in overlays {
+            sub.contentsScale = backingScale
+            sub.isHidden = true
             host.addSublayer(sub)
         }
-        magnifierLayer.contentsScale = backingScale
-        magnifierLayer.isHidden = true
+        for guide in [horizontalGuide, verticalGuide] {
+            guide.anchorPoint = .zero
+            guide.contentsGravity = .resize
+            guide.magnificationFilter = .nearest
+            guide.minificationFilter = .nearest
+        }
         refreshSelectionLayers()
     }
 
-    // Normal pointer motion changes only composited vector positions, never a view bitmap.
+    // Rasterize just two narrow dash strips once per view size, never per mouse event.
+    private func dashStrip(length: CGFloat, horizontal: Bool) -> CGImage? {
+        let long = max(1, Int(ceil(length * backingScale)))
+        let thickness = max(1, Int(backingScale.rounded()))
+        let width = horizontal ? long : thickness
+        let height = horizontal ? thickness : long
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.clear(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
+        ctx.setFillColor(NSColor(white: 0.48, alpha: 0.72).cgColor)
+        let dash = max(1, Int((2 * backingScale).rounded()))
+        let step = max(dash + 1, Int((6 * backingScale).rounded()))
+        for offset in stride(from: 0, to: long, by: step) {
+            if horizontal {
+                ctx.fill(CGRect(x: CGFloat(offset), y: 0, width: CGFloat(min(dash, long-offset)), height: CGFloat(thickness)))
+            } else {
+                ctx.fill(CGRect(x: 0, y: CGFloat(offset), width: CGFloat(thickness), height: CGFloat(min(dash, long-offset))))
+            }
+        }
+        return ctx.makeImage()
+    }
+
+    private var selectionCursor: NSCursor {
+        softwareCursor ? Self.invisibleCursor : Self.nativeCrosshair
+    }
+
+    private func updateCursorMode() {
+        let shouldUseSoftware: Bool
+        if let p = pointer, let physical = lastPhysical {
+            let logical = viewPoint(fromPixel: p)
+            shouldUseSoftware = modifiers.contains(.command) ||
+                abs(logical.x - physical.x) > 0.05 || abs(logical.y - physical.y) > 0.05
+        } else { shouldUseSoftware = false }
+        guard shouldUseSoftware != softwareCursor else { return }
+        softwareCursor = shouldUseSoftware
+        window?.invalidateCursorRects(for: self)
+        if pointer != nil { selectionCursor.set() }
+    }
+
+    // Input state is updated for every event. The visual layers are coalesced to the display rate.
+    // The real AppKit cursor moves independently, even if the app is processing other events.
+    private func requestSelectionRefresh() {
+        updateCursorMode()
+        layerUpdatePending = true
+    }
+
+    func stopRefreshing() {
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        guard let window else { return }
+        let fps = max(60, min(240, window.screen?.maximumFramesPerSecond ?? 60))
+        let timer = Timer(timeInterval: 1.0 / Double(fps), repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.layerUpdatePending else { return }
+                self.refreshSelectionLayers()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
+        requestSelectionRefresh()
+    }
+
     private func refreshSelectionLayers() {
         guard layer != nil else { return }
+        layerUpdatePending = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         if guideBounds != bounds {
             guideBounds = bounds
-            let h = CGMutablePath()
-            h.move(to: CGPoint(x: 0, y: 1/backingScale)); h.addLine(to: CGPoint(x: bounds.width, y: 1/backingScale))
-            horizontalGuide.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: 2 / backingScale)
-            horizontalGuide.anchorPoint = .zero
-            horizontalGuide.path = h
-            let v = CGMutablePath()
-            v.move(to: CGPoint(x: 1/backingScale, y: 0)); v.addLine(to: CGPoint(x: 1/backingScale, y: bounds.height))
-            verticalGuide.bounds = CGRect(x: 0, y: 0, width: 2 / backingScale, height: bounds.height)
-            verticalGuide.anchorPoint = .zero
-            verticalGuide.path = v
-            for shape in [dimLayer, selectionBorder] { shape.frame = bounds }
+            horizontalGuide.contents = dashStrip(length: bounds.width, horizontal: true)
+            verticalGuide.contents = dashStrip(length: bounds.height, horizontal: false)
+            horizontalGuide.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: 1)
+            verticalGuide.bounds = CGRect(x: 0, y: 0, width: 1, height: bounds.height)
+            lastSelectionRect = .null
         }
         let showingSelection = anchor != nil && selection != nil
-        dimLayer.isHidden = !showingSelection
-        selectionBorder.isHidden = !showingSelection
+        if showingSelection != lastShowingSelection {
+            for dim in dimLayers { dim.isHidden = !showingSelection }
+            selectionBorder.isHidden = !showingSelection
+            lastShowingSelection = showingSelection
+        }
         if showingSelection, let selection {
             let rect = viewRect(fromPixels: selection)
-            let dim = CGMutablePath()
-            dim.addRect(bounds)
-            let visible = rect.intersection(bounds)
-            if !visible.isNull, !visible.isEmpty { dim.addRect(visible) }
-            dimLayer.path = dim
-            selectionBorder.path = CGPath(rect: rect, transform: nil)
+            if rect != lastSelectionRect {
+                lastSelectionRect = rect
+                let clipped = rect.intersection(bounds)
+                let r = clipped.isNull ? CGRect(origin: bounds.origin, size: .zero) : clipped
+                // Four ordinary rectangular compositor layers, not a full-screen shape mask.
+                dimLayers[0].frame = CGRect(x: bounds.minX, y: bounds.minY,
+                    width: bounds.width, height: max(0, r.minY - bounds.minY))
+                dimLayers[1].frame = CGRect(x: bounds.minX, y: r.maxY,
+                    width: bounds.width, height: max(0, bounds.maxY - r.maxY))
+                dimLayers[2].frame = CGRect(x: bounds.minX, y: r.minY,
+                    width: max(0, r.minX - bounds.minX), height: r.height)
+                dimLayers[3].frame = CGRect(x: r.maxX, y: r.minY,
+                    width: max(0, bounds.maxX - r.maxX), height: r.height)
+                selectionBorder.frame = rect
+            }
         }
         if let p = pointer {
             let raw = viewPoint(fromPixel: p)
-            let point = CGPoint(x: pixelCenter(raw.x), y: pixelCenter(raw.y))
+            // Align the 1-point lines on the physical pixel grid.
+            let x = (raw.x * backingScale).rounded() / backingScale
+            let y = (raw.y * backingScale).rounded() / backingScale
             horizontalGuide.isHidden = anchor != nil
             verticalGuide.isHidden = anchor != nil
-            horizontalGuide.position = CGPoint(x: bounds.minX, y: point.y-1/backingScale)
-            verticalGuide.position = CGPoint(x: point.x-1/backingScale, y: bounds.minY)
-            crosshair.position = point
-            crosshair.isHidden = false
-            let cell = CGPoint(x: floor(p.x/32), y: floor(p.y/32))
-            if contrastCell != cell {
-                contrastCell = cell
-                if let rgb = frozen.rgb(at: p) {
-                    let luma = 0.2126*Double(rgb[0]) + 0.7152*Double(rgb[1]) + 0.0722*Double(rgb[2])
-                    crosshair.strokeColor = (luma > 128 ? NSColor.black : NSColor.white).cgColor
-                }
-            }
-            // The dashed guides remain continuous underneath the solid center cross.
-            if modifiers.contains(.option) {
-                updateMagnifier(at: p, near: raw)
-            } else { hideMagnifier() }
+            horizontalGuide.position = CGPoint(x: bounds.minX, y: y - 0.5)
+            verticalGuide.position = CGPoint(x: x - 0.5, y: bounds.minY)
+            crosshair.position = CGPoint(x: x, y: y)
+            crosshair.isHidden = !softwareCursor
+            if modifiers.contains(.option) { updateMagnifier(at: p, near: raw) }
+            else { hideMagnifier() }
         } else {
             horizontalGuide.isHidden = true
             verticalGuide.isHidden = true
@@ -283,7 +361,7 @@ private final class DeskCatSelectionView: NSView {
 
     override func resetCursorRects() {
         super.resetCursorRects()
-        addCursorRect(bounds, cursor: Self.invisibleCursor)
+        addCursorRect(bounds, cursor: selectionCursor)
     }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
@@ -320,11 +398,11 @@ private final class DeskCatSelectionView: NSView {
     }
 
     func enter(at point: CGPoint) {
-        Self.invisibleCursor.set()
         modifiers = NSEvent.modifierFlags
         lastPhysical = point
         if anchor == nil { pointer = source(point) }
-        refreshSelectionLayers()
+        requestSelectionRefresh()
+        selectionCursor.set()
     }
 
     private func updateSelection() {
@@ -365,7 +443,7 @@ private final class DeskCatSelectionView: NSView {
             updateSelection()
         }
         keepPointerVisible()
-        refreshSelectionLayers()
+        requestSelectionRefresh()
     }
 
     private func updateMouse(_ event: NSEvent) {
@@ -375,10 +453,21 @@ private final class DeskCatSelectionView: NSView {
             lastPhysical = physical
             pointer = source(physical)
             updateSelection()
-            refreshSelectionLayers()
+            requestSelectionRefresh()
             return
         }
+        let wasAligned: Bool
+        if let p = pointer {
+            let old = viewPoint(fromPixel: p)
+            wasAligned = abs(old.x - previous.x) <= 0.05 && abs(old.y - previous.y) <= 0.05
+        } else { wasAligned = true }
         lastPhysical = physical
+        if zoom == 1, wasAligned, !modifiers.contains(.command), !(spaceHeld && anchor != nil) {
+            pointer = source(physical)
+            updateSelection()
+            requestSelectionRefresh()
+            return
+        }
         let sensitivity: CGFloat = modifiers.contains(.command) ? 0.2 : 1
         move(by: CGPoint(x: (physical.x - previous.x) * px * sensitivity,
                          y: (physical.y - previous.y) * py * sensitivity),
@@ -391,20 +480,20 @@ private final class DeskCatSelectionView: NSView {
         window?.makeFirstResponder(self)
         enter(at: convert(event.locationInWindow, from: nil))
     }
-    override func cursorUpdate(with event: NSEvent) { Self.invisibleCursor.set() }
+    override func cursorUpdate(with event: NSEvent) { selectionCursor.set() }
     override func mouseMoved(with event: NSEvent) { updateMouse(event) }
     override func mouseExited(with event: NSEvent) {
-        if anchor == nil { pointer = nil; lastPhysical = nil; refreshSelectionLayers() }
+        if anchor == nil { pointer = nil; lastPhysical = nil; requestSelectionRefresh() }
     }
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
         window?.makeFirstResponder(self)
-        Self.invisibleCursor.set()
         updateMouse(event)
+        selectionCursor.set()
         guard let p = pointer else { return }
         if anchor == nil { anchor = snap(p); selection = nil }
         mouseSelecting = true
-        refreshSelectionLayers()
+        requestSelectionRefresh()
     }
     override func mouseDragged(with event: NSEvent) { updateMouse(event) }
     override func mouseUp(with event: NSEvent) {
@@ -423,14 +512,14 @@ private final class DeskCatSelectionView: NSView {
     override func flagsChanged(with event: NSEvent) {
         modifiers = event.modifierFlags
         if !spaceHeld { updateSelection() }
-        refreshSelectionLayers()
+        requestSelectionRefresh()
     }
     override func keyDown(with event: NSEvent) {
         modifiers = event.modifierFlags
         switch event.keyCode {
         case 53: cancel?()
         case 36, 76:
-            if anchor == nil, let pointer { anchor = snap(pointer); updateSelection(); refreshSelectionLayers() }
+            if anchor == nil, let pointer { anchor = snap(pointer); updateSelection(); requestSelectionRefresh() }
             else { confirm() }
         case 49: spaceHeld = true
         case 0, 123: move(by: CGPoint(x: -1, y: 0), translateSelection: spaceHeld)
@@ -442,6 +531,8 @@ private final class DeskCatSelectionView: NSView {
     }
     override func keyUp(with event: NSEvent) {
         if event.keyCode == 49 { spaceHeld = false }
+        modifiers = event.modifierFlags
+        requestSelectionRefresh()
     }
 
     override func scrollWheel(with event: NSEvent) {
@@ -470,7 +561,7 @@ private final class DeskCatSelectionView: NSView {
                                   y: p.y - relativeY * viewport.height)
         clampViewport()
         syncBackground()
-        refreshSelectionLayers()
+        requestSelectionRefresh()
     }
     private func keepPointerVisible() {
         guard let p = pointer, zoom > 1 else { return }
@@ -484,9 +575,6 @@ private final class DeskCatSelectionView: NSView {
         syncBackground()
     }
 
-    private func pixelCenter(_ value: CGFloat) -> CGFloat {
-        (floor(value * backingScale) + 0.5) / backingScale
-    }
     private func outline(_ path: NSBezierPath) {
         path.lineWidth = 3 / backingScale
         NSColor.black.withAlphaComponent(0.85).setStroke()
