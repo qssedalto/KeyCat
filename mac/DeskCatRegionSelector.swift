@@ -520,7 +520,7 @@ private final class DeskCatSelectionView: NSView {
         guard let raster = NSBitmapImageRep(bitmapDataPlanes: nil,
             pixelsWide: max(1, Int(ceil(size.width * backingScale))),
             pixelsHigh: max(1, Int(ceil(size.height * backingScale))),
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
             bytesPerRow: 0, bitsPerPixel: 0),
             let context = NSGraphicsContext(bitmapImageRep: raster) else { return }
         raster.size = size
