@@ -288,7 +288,7 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
 
     @objc private func save() {
         let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Screenshots/DestCat", isDirectory: true)
+            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Screenshots/DeskCat", isDirectory: true)
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("Screenshot-\(stamp.string(from: Date()))-\(id.uuidString.prefix(8)).png")
