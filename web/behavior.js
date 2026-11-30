@@ -17,7 +17,7 @@
     musicPlaying: false, musicLocked: false, musicListening: false, lastDeskInput: now(), deskKeys: new Set(), deskMouseDown: false,
     nativeMusicIdle: null, nativeMusicHeld: false, nativeMusicAt: -100, musicForcedUntil: -100, musicPoseReport: '', musicBPM: 120, musicPhase: 0, musicPhaseAt: now(),
     cursor: null, cursorSeen: -100, petting: false, petUntil: 0, petX: 0,
-    sleep: 0, asleep: false, wakeAt: -100, nextBlink: now() + 3, nextZ: 0,
+    sleep: 0, asleep: false, wakeAt: -100, sleepBreathPhase: 0, lieBreathPhase: 0, nextBlink: now() + 3, nextZ: 0,
     rub: 0, busyUntil: now() + 2, lastPaw: 'R', hit: 'none',
     // How worked up the cat is (fast typing, quick mouse moves): wider pupils, livelier tail.
     excite: 0, strokes: [], tailPhase: 0,
@@ -235,11 +235,16 @@
   }
 
   function wake(t) {
-    if (S.asleep || S.sleep > 0.3) {
+    // Wake is an edge, not a per-input effect. Repeated HID/mouse reports
+    // while the sleep blend decays must not restart the head shake or anger.
+    if (S.asleep) {
       S.wakeAt = t;
       poke(TUNING.wakeAnnoy / 100, t);
-      // Woken up it yawns, and if you then leave it be, stretches.
-      S.yawnAt = t + 0.35;
+      S.yawnAt = t + (S.lying ? 1.25 : 0.55);
+      S.dream = null;
+      S.twitch = null;
+      S.nextTwitch = t + 3;
+      S.nextDream = t + 6;
     }
     S.asleep = false;
     S.lastInput = t;
@@ -333,7 +338,7 @@
     }
   }
 
-  function mousing(t) { return !S.musicListening && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
+  function mousing(t) { return !S.musicListening && !S.asleep && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
   // Lying over the keys to make you take a break: your keys still go in under it, its paws stay put.
   function blocking() { return !!S.nag; }
   // 敲键盘 (see `update`) holds down one key at a time; whatever ends the play lets it back up,
@@ -1422,7 +1427,7 @@
       cat.attach(arm.shoulderLocal, arm.shoulder);
       return [tmp.copy(arm.shoulder).add(V(paw.side * 0.85, -0.38 + 0.15 * Math.sin(u / 0.6 * Math.PI), 0.35)), 12];
     }
-    const lie = P.lie.x;
+    const lie = clamp(P.lie.x, 0, 1);
     const LS = S.lying;
     if (LS && !LS.up && LS.at === 'board' && lie < 0.45) {
       // Reaching out onto the keys before it lies down: one paw, then the other.
@@ -1447,8 +1452,17 @@
       const d = S.dream;
       if (d && d.part === k) {
         const u = (t - d.t0) / 0.9;
-        if (u < 1) tmp.add(V(0.05 * Math.sin(u * 26) * (1 - u), 0.03 * Math.max(0, Math.sin(u * 26)) * (1 - u), 0.03 * Math.sin(u * 13) * (1 - u)));
+        if (u >= 0 && u < 1) {
+          const envelope = Math.sin(Math.PI * u) ** 2;
+          tmp.add(V(0.015 * Math.sin(u * 12) * envelope, 0.009 * Math.max(0, Math.sin(u * 12)) * envelope, 0.009 * Math.sin(u * 6) * envelope));
+        }
       }
+      // Blend across the lying/sitting boundary rather than jump at 0.45.
+      // The current pose is the target; the spring retains its position.
+      const weight = smooth(0.45, 0.85, lie);
+      const rest = restPaw(paw, V());
+      tmp.lerpVectors(rest, tmp, weight);
+      paw.hang *= weight;
       return [tmp, paw.hang > 0.5 ? 3 : 4];
     }
     if (name === 'L' && mousing(t)) return null;
@@ -1467,9 +1481,10 @@
       const beat = Math.sin(S.breath * Math.PI * 4 + (paw.side < 0 ? 0 : Math.PI));
       return [restPaw(paw, tmp).add(V(0, 0.07 * Math.max(0, beat), -0.03 * Math.max(0, beat))), 5];
     }
-    if (S.sleep > 0.5 && S.sleepPose === 'tuck') {
-      // 揣手: paws tucked under the chest, only the white tips showing.
-      return [cat.attach(tmp2.set(paw.side * 0.13, 0.1, 0.56), tmp), 2];
+    if (S.sleep > 0.01 && S.sleepPose === 'tuck') {
+      // Blend the tuck continuously in both directions.
+      const tucked = cat.attach(tmp2.set(paw.side * 0.13, 0.1, 0.56), V());
+      return [restPaw(paw, tmp).lerp(tucked, smooth(0.15, 0.95, S.sleep)), 2];
     }
     return null;
   }
@@ -1542,7 +1557,7 @@
       hz = 2.4;
     }
     paw.spring.hz = hz;
-    paw.spring.damping = damping;
+    paw.spring.damping = (S.asleep || S.sleep > 0.05 || S.lying) ? Math.max(damping, 1) : damping;
     paw.pos.copy(paw.spring.step(target, dt));
     paw.last.copy(paw.pos);
     paw.limp += (paw.hang - paw.limp) * approach(3, dt);
@@ -1752,15 +1767,23 @@
     const idle = t - S.lastInput;
     const wall = Date.now(), wallDt = clamp((wall - S.lastWall) / 1000, 0, 5);
     S.lastWall = wall;
-    if (!S.musicListening && !S.asleep && !S.petting && !S.nag && idle > opts.sleepAfter) {
+    if (!S.musicListening && !S.asleep && !S.petting && !S.nag && !S.mouseDown &&
+        !S.rawPadActive && !S.deskKeys.size && idle > opts.sleepAfter) {
       S.asleep = true;
+      S.act = null;
+      if (S.scene) endScene(t, true);
+      S.yawn = null; S.yawnAt = 0; S.stretchUntil = 0;
+      S.dream = null; S.twitch = null;
+      S.nextTwitch = t + 4;
+      S.nextDream = t + 6;
+      S.busyUntil = Math.max(S.busyUntil, t + 3);
       // Picks how to sleep this time.
       const r = Math.random();
       S.sleepPose = r < 0.5 ? 'loaf' : r < 0.75 ? 'curl' : 'tuck';
     }
     // Left alone long enough, it goes and lies down across the keyboard.
     if (S.asleep && TUNING.sprawlAfter > 0 && idle > opts.sleepAfter + TUNING.sprawlAfter * 60 && opts.role !== 'mouse') S.sleepPose = 'board';
-    S.sleep += ((S.asleep ? 1 : 0) - S.sleep) * approach(S.asleep ? 1.2 : 6, dt);
+    S.sleep += ((S.asleep ? 1 : 0) - S.sleep) * approach(S.asleep ? 1.2 : 3.6, dt);
     if (S.asleep) life.add('napSec', wallDt);
     if (S.petting) S.petUntil = t + 0.25;
     const pet = t < S.petUntil;
@@ -1902,10 +1925,10 @@
       const age = t - LS.t0;
       rollWant = age >= FLOP[LS.at] ? 1 : 0;
       // Onto the keys it lowers itself, chest first. Getting up is slower and steadier.
-      P.lie.hz = 1.4; P.lie.damping = 0.85;
+      P.lie.hz = 1.4; P.lie.damping = 1;
       if (!LS.landed && P.lie.x > 0.9) {
         LS.landed = t;
-        P.squash.kick(0.25);
+        if (!S.asleep) P.squash.kick(0.25);
       }
       // Once down it stares at the keys a moment, then settles into the pose.
       meltWant = LS.landed && (LS.calm || t - LS.landed > STARE) ? 1 : 0;
@@ -1913,7 +1936,7 @@
       if (!LS.landed || t - LS.landed < 1) S.sleep = Math.min(S.sleep, 0.3);
     } else if (LS) {
       LS.up = true;
-      P.lie.hz = 1.1; P.lie.damping = 0.85;
+      P.lie.hz = 1.1; P.lie.damping = 1;
       // It gathers its limbs first, then up (chest first, as going down), and a stretch.
       rollWant = P.melt.x > 0.3 ? 1 : 0;
       if (P.lie.x < 0.02) {
@@ -1924,7 +1947,7 @@
     P.lie.step(rollWant, dt);
     P.melt.hz = meltWant > P.melt.x ? 0.3 : 1.8;
     P.melt.step(meltWant, dt);
-    P.doze.step(S.asleep ? 1 : 0, dt);
+    P.doze.step(S.asleep && (!LS || (LS.landed && t - LS.landed >= 1)) ? 1 : 0, dt);
     P.tailLie.step(P.lie.x, dt);
     const lie = clamp(P.lie.x, 0, 1.12);
     if (S.lying) S.busyUntil = Math.max(S.busyUntil, t + 0.5);
@@ -2083,9 +2106,14 @@
     P.padLean.step(padPose ? 1 : 0, dt);
     P.shift.step(shift, dt);
     P.hunch.step(hunch, dt);
+    P.squash.damping = (S.asleep || S.sleep > 0.05 || S.lying) ? 1 : 0.55;
     P.squash.step(squash, dt);
     P.flinch.step(0, dt);
-    const breathe = Math.sin(t * mix(2.1, 1.1, S.sleep)) * mix(0.012, 0.02, S.sleep);
+    // Integrate frequency into phase. Multiplying absolute uptime by a changing
+    // frequency causes violent apparent vibration after the app has run a while.
+    S.sleepBreathPhase = (S.sleepBreathPhase + dt * mix(2.1, 1.1, S.sleep)) % (2 * Math.PI);
+    S.lieBreathPhase = (S.lieBreathPhase + dt * mix(3.2, 2.3, S.sleep)) % (2 * Math.PI);
+    const breathe = Math.sin(S.sleepBreathPhase) * mix(0.012, 0.02, S.sleep);
     cat.bend.x = P.shift.x;
     cat.bend.z = P.hunch.x;
     cat.bend.squash = P.squash.x - 0.1 * P.flinch.x;
@@ -2113,7 +2141,7 @@
     }
     shapeLying(st, L.lead, cat.body.position);
     // Lying, each breath lifts the back and the flank: slow and deep asleep.
-    const lieBreath = Math.sin(t * (S.asleep ? 2.3 : 3.2)) * (S.asleep ? 0.035 : 0.02);
+    const lieBreath = Math.sin(S.lieBreathPhase) * mix(0.02, 0.035, S.sleep);
     for (const k of [0, 1]) { cat.lying.kF[k] *= 1 + lieBreath; cat.lying.kS[k] *= 1 + lieBreath * 0.4; }
     // A slight sideways lean of the whole body sells the weight shift; most of it is in the
     // spine. No twist about the vertical: the round body would not show it, but the bib, collar
@@ -2156,7 +2184,10 @@
     P.gazeX.step(lx, dt);
     P.gazeY.step(ly, dt);
 
-    const shake = t - S.wakeAt < 0.6 ? Math.sin((t - S.wakeAt) * 34) * 0.22 * (1 - (t - S.wakeAt) / 0.6) : 0;
+    const wakeAge = t - S.wakeAt;
+    const shake = wakeAge >= 0 && wakeAge < 0.65
+      ? Math.sin(wakeAge * 10) * 0.045 * Math.sin(Math.PI * wakeAge / 0.65) ** 2
+      : 0;
     const rubbing = pet || S.rubCursor;
     S.rub += ((rubbing ? 1 : 0) - S.rub) * approach(8, dt);
     const rubWave = Math.sin(t * 7.5) * 0.09 * S.rub;
@@ -2221,7 +2252,8 @@
       }
     }
     // Asleep and melted, now and then a front paw (0, 1) or a hind foot (2, 3) twitches in a dream.
-    if (S.asleep && S.lying && S.lying.landed && melt > 0.8 && t > S.nextDream) {
+    if (S.dream && (t - S.dream.t0 >= 0.9 || !S.asleep)) S.dream = null;
+    if (S.asleep && S.sleep > 0.95 && S.lying && S.lying.landed && melt > 0.95 && t > S.nextDream) {
       S.nextDream = t + mix(6, 14, Math.random());
       S.dream = { part: Math.floor(Math.random() * 4), t0: t };
     }
@@ -2310,7 +2342,7 @@
     // Asleep a hind paw may twitch in a dream too.
     cat.kickHind([0, 1].map(i => {
       const d = S.dream, du = d && d.part === 2 + i ? (t - d.t0) / 0.8 : 1;
-      const twitch = du < 1 ? Math.sin(du * 24) * (1 - du) * 0.05 : 0;
+      const twitch = du >= 0 && du < 1 ? Math.sin(du * 12) * Math.sin(Math.PI * du) ** 2 * 0.015 : 0;
       return V(twitch, 0, twitch * 0.5);
     }));
 
@@ -2502,7 +2534,10 @@
     if (frozen !== null) return;
     const t = now();
     const dt = Math.min(0.1, t - last);
-    const busy = t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
+    const transitioning = (S.sleep > 0.01 && S.sleep < 0.99) ||
+      (P.lie.x > 0.01 && P.lie.x < 0.99) || !!(S.lying && S.lying.up) ||
+      t - S.wakeAt < 2;
+    const busy = transitioning || t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
     // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
     if (!busy && ++frame % 3 !== 0) return;
     last = t;
