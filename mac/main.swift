@@ -135,7 +135,11 @@ final class PairCheck {
 
 let app = NSApplication.shared
 let arguments = CommandLine.arguments
-if arguments.contains("--capture-check") {
+if arguments.contains("--image-organizer-check") {
+    let ok = DeskCatImageOrganizer.selfCheck()
+    print(ok ? "Image organizer exclusive rename and data integrity: OK" : "Image organizer self-check: FAILED")
+    exit(ok ? 0 : 1)
+} else if arguments.contains("--capture-check") {
     let ok = DeskCatFrozenScreen.selfCheck()
     print(ok ? "Capture crop and pixel orientation: OK" : "Capture crop and pixel orientation: FAILED")
     exit(ok ? 0 : 1)

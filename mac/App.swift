@@ -207,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if statusReports { _ = inputStatistics }
         installMouseMonitors()
         archiveController.start()
+        DeskCatImageOrganizer.shared.start()
         // Backfill every surviving day, including yesterday, on first launch.
         if let raw = defaults.data(forKey: "memory"),
            let saved = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] {

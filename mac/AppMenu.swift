@@ -97,6 +97,18 @@ extension AppDelegate {
             item("关闭全部截图卡片") { $0.screenshots.closeAll() },
             item("屏幕录制权限…") { $0.screenshots.openPermissionSettings() },
         ]))
+        let organizer = DeskCatImageOrganizer.shared
+        menu.addItem(group("iCloud 图片整理", [
+            toggle("截图自动重命名（1 小时）", organizer.screenshotsEnabled) { _ in organizer.toggleScreenshots() },
+            note("截图：" + organizer.screenshotStatus),
+            toggle("iPad 互通相机重命名（60 秒）", organizer.cameraEnabled) { _ in organizer.toggleCamera() },
+            note("互通相机：" + organizer.cameraStatus),
+            note(organizer.migrationStatus),
+            item("立即检查（不跳过延迟）") { _ in organizer.scanNow() },
+            item("文件与文件夹权限…") { _ in organizer.openFolderPermissions() },
+            item("完全磁盘访问权限…") { _ in organizer.openPrivacy() },
+            item("打开迁移备份与状态…") { _ in organizer.openBackup() },
+        ]))
         menu.addItem(.separator())
         menu.addItem(group("外观", lookItems()))
         menu.addItem(group("桌面", [

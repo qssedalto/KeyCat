@@ -8,7 +8,7 @@ rm -rf "$APP" build/arch
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web" build/arch
 for arch in arm64 x86_64; do
     xcrun swiftc -O -swift-version 5 -target "$arch-apple-macosx26.0" \
-        -framework Cocoa -framework WebKit -framework IOKit -framework CoreAudio -framework Carbon -framework Vision -framework ScreenCaptureKit -lsqlite3 -o "build/arch/DeskCat-$arch" mac/*.swift
+        -framework Cocoa -framework WebKit -framework IOKit -framework CoreAudio -framework Carbon -framework Vision -framework ScreenCaptureKit -framework CoreServices -lsqlite3 -o "build/arch/DeskCat-$arch" mac/*.swift
 done
 lipo -create build/arch/DeskCat-arm64 build/arch/DeskCat-x86_64 -output "$APP/Contents/MacOS/DeskCat"
 cp mac/Info.plist "$APP/Contents/Info.plist"
