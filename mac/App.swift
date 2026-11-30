@@ -356,6 +356,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let screen = NSEvent.mouseLocation
         let delta = pendingDelta
         pendingDelta = .zero
+        // Keep input statistics running, but do not drive hidden cat animations or cursors during selection.
+        guard !screenshots.isCapturing else { return }
         for cat in cats {
             let page = cat.pagePoint(screen: screen)
             var calls: [String] = []
@@ -442,7 +444,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func refreshCursor(_ cat: CatPanel) {
-        guard cat.hit != "none", !clickThrough else { return }
+        guard !screenshots.isCapturing, cat.panel.isVisible, cat.hit != "none", !clickThrough else { return }
         (cat.dragging ? NSCursor.closedHand : NSCursor.openHand).set()
     }
 
