@@ -3,7 +3,7 @@ import ApplicationServices
 import CoreGraphics
 
 @MainActor
-final class KeyCatWindowActivityMonitor {
+final class DeskCatWindowActivityMonitor {
 
     struct Event {
         let category: String
@@ -487,12 +487,12 @@ final class KeyCatWindowActivityMonitor {
     private func nativeDebug(_ message: String) {
 
         guard ProcessInfo.processInfo.environment[
-            "KEYCAT_ACTIVITY_DEBUG"
+            "DESKCAT_ACTIVITY_DEBUG"
         ] == "1" else {
             return
         }
 
-        NSLog("KeyCat native layout: %@", message)
+        NSLog("DeskCat native layout: %@", message)
     }
 
     private func nativeParent(
@@ -849,10 +849,10 @@ final class KeyCatWindowActivityMonitor {
 
     private func closeDebug(_ message: String) {
         guard ProcessInfo.processInfo.environment[
-            "KEYCAT_ACTIVITY_DEBUG"
+            "DESKCAT_ACTIVITY_DEBUG"
         ] == "1" else { return }
 
-        NSLog("KeyCat window close: %@", message)
+        NSLog("DeskCat window close: %@", message)
     }
 
     private var recentServerBirths:
@@ -891,7 +891,7 @@ final class KeyCatWindowActivityMonitor {
               !running.isTerminated,
 
               let identity =
-                KeyCatAppActivityMonitor.identity(running)
+                DeskCatAppActivityMonitor.identity(running)
 
         else {
             return
@@ -1170,7 +1170,7 @@ final class KeyCatWindowActivityMonitor {
                 MainActor.assumeIsolated {
 
                     let monitor = Unmanaged<
-                        KeyCatWindowActivityMonitor
+                        DeskCatWindowActivityMonitor
                     >
                     .fromOpaque(context)
                     .takeUnretainedValue()
@@ -1210,7 +1210,7 @@ final class KeyCatWindowActivityMonitor {
             // Never fall back to window-count guessing.
 
             NSLog(
-                "KeyCat: AX window creation notification unsupported"
+                "DeskCat: AX window creation notification unsupported"
             )
         }
 
@@ -1353,7 +1353,7 @@ final class KeyCatWindowActivityMonitor {
               ),
 
               let identity =
-                KeyCatAppActivityMonitor.identity(running),
+                DeskCatAppActivityMonitor.identity(running),
 
               let index = previousWindows.firstIndex(
                 where: {

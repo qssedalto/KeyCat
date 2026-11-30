@@ -492,7 +492,7 @@
     }
 
     // A paste request can occur even if the previous
-    // copy was not observed by KeyCat.
+    // copy was not observed by DeskCat.
     if (!S.clip) {
       clipboardCopy('other');
 
@@ -2392,7 +2392,7 @@
       S.rec = null;
       setTimeout(() => {
         const bytes = K.gif.encode(r.frames, r.w, r.h, Math.round(100 / REC_FPS));
-        saveFile(`KeyCat-${stamp()}.gif`, bytes, 'image/gif');
+        saveFile(`DeskCat-${stamp()}.gif`, bytes, 'image/gif');
         say('咔嚓！', 1.6);
       }, 0);
     }
@@ -2403,7 +2403,7 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   };
 
-  // Hands a file to the app to save (it goes in Pictures/KeyCat); in a plain browser, downloads it.
+  // Hands a file to the app to save (it goes in Pictures/DeskCat); in a plain browser, downloads it.
   function saveFile(name, bytes, type) {
     if (window.webkit?.messageHandlers?.cat) {
       let bin = '';

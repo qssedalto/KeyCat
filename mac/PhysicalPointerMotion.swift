@@ -1,31 +1,31 @@
 import Foundation
 
 // All positions are transient; only aggregated distances are persisted.
-struct KeyCatMotionMetric: Hashable {
+struct DeskCatMotionMetric: Hashable {
     let category: String
     let name: String
     let source: String
 }
 
-struct KeyCatMotionBucket: Hashable {
-    let metric: KeyCatMotionMetric
+struct DeskCatMotionBucket: Hashable {
+    let metric: DeskCatMotionMetric
     let timeMS: Int64
 }
 
-struct KeyCatMotionAccumulator {
-    private var remainder: [KeyCatMotionMetric: Double] = [:]
-    private var pending: [KeyCatMotionBucket: Int64] = [:]
+struct DeskCatMotionAccumulator {
+    private var remainder: [DeskCatMotionMetric: Double] = [:]
+    private var pending: [DeskCatMotionBucket: Int64] = [:]
 
-    mutating func add(_ metric: KeyCatMotionMetric, _ units: Double, at timeMS: Int64) {
+    mutating func add(_ metric: DeskCatMotionMetric, _ units: Double, at timeMS: Int64) {
         guard units.isFinite, units > 0, units < 1e12, timeMS >= 0 else { return }
         let value = units + remainder[metric, default: 0]
         let whole = Int64(value.rounded(.down))
         remainder[metric] = value - Double(whole)
         guard whole > 0 else { return }
-        pending[KeyCatMotionBucket(metric: metric, timeMS: timeMS / 1000 * 1000), default: 0] += whole
+        pending[DeskCatMotionBucket(metric: metric, timeMS: timeMS / 1000 * 1000), default: 0] += whole
     }
 
-    mutating func drain() -> [KeyCatMotionBucket: Int64] {
+    mutating func drain() -> [DeskCatMotionBucket: Int64] {
         let result = pending
         pending.removeAll(keepingCapacity: true)
         return result
@@ -37,7 +37,7 @@ struct KeyCatMotionAccumulator {
     }
 }
 
-struct KeyCatTouchPath {
+struct DeskCatTouchPath {
     private var previous: [Int32: CGPoint] = [:]
     private var lastTime: Double?
     private var lastFrame: Int32?
@@ -93,7 +93,7 @@ struct KeyCatTouchPath {
 
 // HID value callbacks are paired using the device, report ID and report timestamp.
 // Different timestamps must never be combined into a single Euclidean segment.
-struct KeyCatHIDPath {
+struct DeskCatHIDPath {
     struct Key: Hashable { let device: UInt32; let report: UInt32 }
     struct Segment { var stamp: UInt64; var x: Double = 0; var y: Double = 0; var hasX = false; var hasY = false }
     private var pending: [Key: Segment] = [:]
@@ -123,10 +123,10 @@ struct KeyCatHIDPath {
 }
 
 @MainActor
-final class KeyCatPhysicalMotion {
-    private var hid = KeyCatHIDPath()
-    private var touch = KeyCatTouchPath()
-    private var accumulator = KeyCatMotionAccumulator()
+final class DeskCatPhysicalMotion {
+    private var hid = DeskCatHIDPath()
+    private var touch = DeskCatTouchPath()
+    private var accumulator = DeskCatMotionAccumulator()
     private var lastFlush: TimeInterval = 0
     private var lastTouch: TimeInterval = -100
     private var lastTouchSend: TimeInterval = -100
@@ -142,19 +142,19 @@ final class KeyCatPhysicalMotion {
     let invertPadY: Bool
 
     init(defaults: UserDefaults = .standard) {
-        let cpi = defaults.double(forKey: "keycatMouseCPI")
+        let cpi = defaults.double(forKey: "deskcatMouseCPI")
         mouseCPI = cpi.isFinite && (50...50000).contains(cpi) ? cpi : 0
-        let width = defaults.double(forKey: "keycatTrackpadActiveWidthMM")
-        let height = defaults.double(forKey: "keycatTrackpadActiveHeightMM")
+        let width = defaults.double(forKey: "deskcatTrackpadActiveWidthMM")
+        let height = defaults.double(forKey: "deskcatTrackpadActiveHeightMM")
         padCalibrated = width.isFinite && height.isFinite && (30...300).contains(width) && (30...300).contains(height)
         padWidth = padCalibrated ? width : 160
         padHeight = padCalibrated ? height : 114.9
-        invertPadY = defaults.bool(forKey: "keycatTrackpadInvertY")
+        invertPadY = defaults.bool(forKey: "deskcatTrackpadInvertY")
     }
 
     private func add(_ category: String, _ name: String, _ source: String, _ units: Double) {
         guard acceptingStatistics else { return }
-        accumulator.add(KeyCatMotionMetric(category: category, name: name, source: source), units,
+        accumulator.add(DeskCatMotionMetric(category: category, name: name, source: source), units,
                         at: Int64(Date().timeIntervalSince1970 * 1000))
     }
 
@@ -167,7 +167,7 @@ final class KeyCatPhysicalMotion {
         }
     }
 
-    private func segment(_ s: KeyCatHIDPath.Segment) {
+    private func segment(_ s: DeskCatHIDPath.Segment) {
         let counts = hypot(s.x, s.y)
         guard counts > 0 else { return }
         add("raw_distance_mcount", "Movement", "mouse", counts * 1000)
@@ -203,7 +203,7 @@ final class KeyCatPhysicalMotion {
 
     func finishReports() { for s in hid.drain() { segment(s) } }
 
-    func flush(force: Bool = false, record: (KeyCatMotionBucket, Int64) -> Void) {
+    func flush(force: Bool = false, record: (DeskCatMotionBucket, Int64) -> Void) {
         let now = ProcessInfo.processInfo.systemUptime
         guard force || now - lastFlush >= 1 else { return }
         lastFlush = now

@@ -1,7 +1,7 @@
 // Independent state adapter. Include in the existing page before subscribing.
 (() => {
   const state = { connected: false, gameMode: false, buttons: new Set(), axes: [0,0,0,0], raw: [2048,2048,2048,2048], edges: [] };
-  window.addEventListener('keycat-controller', ({ detail: e }) => {
+  window.addEventListener('deskcat-controller', ({ detail: e }) => {
     if (!e) return;
     switch(e.kind) {
       case 'connected': state.connected = true; break;
@@ -15,7 +15,7 @@
       case 'gameMode': state.gameMode = !!e.active; if (!state.gameMode) state.edges.length = 0; break;
     }
   });
-  window.KeyCatNintendo = {
+  window.DeskCatNintendo = {
     state,
     drainEdges: () => state.edges.splice(0),
     // Renderer should hide keyboard/mouse/trackpad meshes only, not native listeners.

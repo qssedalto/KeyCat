@@ -4,7 +4,7 @@ import Darwin
 
 // Observe input-stream metadata only. Never open an audio input device.
 @MainActor
-final class KeyCatDictationMonitor {
+final class DeskCatDictationMonitor {
     private weak var app: AppDelegate?
     private var timer: Timer?
     private var heldAt: TimeInterval?
@@ -44,8 +44,8 @@ final class KeyCatDictationMonitor {
 
     private func refreshPresentation() { app?.js(presentationScript()) }
     private func debug(_ text: String) {
-        guard ProcessInfo.processInfo.environment["KEYCAT_ACTIVITY_DEBUG"] == "1" else { return }
-        NSLog("KeyCat voice: %@", text)
+        guard ProcessInfo.processInfo.environment["DESKCAT_ACTIVITY_DEBUG"] == "1" else { return }
+        NSLog("DeskCat voice: %@", text)
     }
 
     func voiceKeyChanged(source: UInt32, down: Bool) {

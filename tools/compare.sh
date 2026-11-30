@@ -1,6 +1,6 @@
 #!/bin/sh
-# Renders KeyCat at the reference canvas size (539x458 CSS px) in built-in browser tab $1 and pairs each
-# state with the matching screenshot in ../ref (reference left, KeyCat right) in snaps/compare.jpg.
+# Renders DeskCat at the reference canvas size (539x458 CSS px) in built-in browser tab $1 and pairs each
+# state with the matching screenshot in ../ref (reference left, DeskCat right) in snaps/compare.jpg.
 # Needs tools/serve.py running.
 set -eu
 TAB="$1"

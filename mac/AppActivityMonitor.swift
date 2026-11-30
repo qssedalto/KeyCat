@@ -4,7 +4,7 @@ import CoreGraphics
 import Carbon
 
 @MainActor
-final class KeyCatAppActivityMonitor {
+final class DeskCatAppActivityMonitor {
 
     private weak var app: AppDelegate?
 
@@ -69,7 +69,7 @@ final class KeyCatAppActivityMonitor {
     }
 
     private let rectangleBridge =
-        KeyCatRectangleActivityBridge()
+        DeskCatRectangleActivityBridge()
 
     private func pollRectangleActivity() {
 
@@ -337,11 +337,11 @@ final class KeyCatAppActivityMonitor {
         }
 
         if ProcessInfo.processInfo.environment[
-            "KEYCAT_ACTIVITY_DEBUG"
+            "DESKCAT_ACTIVITY_DEBUG"
         ] == "1" {
 
             NSLog(
-                "KeyCat app exit: %@ pid=%d quitRequest=%@",
+                "DeskCat app exit: %@ pid=%d quitRequest=%@",
                 identity.name,
                 pid,
                 String(requestedQuit)
@@ -426,7 +426,7 @@ final class KeyCatAppActivityMonitor {
     private var lastBubbleText = ""
 
     private var windowMonitors:
-        [pid_t: KeyCatWindowActivityMonitor] = [:]
+        [pid_t: DeskCatWindowActivityMonitor] = [:]
 
     private var windowTouched:
         [pid_t: TimeInterval] = [:]
@@ -458,7 +458,7 @@ final class KeyCatAppActivityMonitor {
 
     private func windowMonitor(
         for running: NSRunningApplication
-    ) -> KeyCatWindowActivityMonitor {
+    ) -> DeskCatWindowActivityMonitor {
 
         let pid = running.processIdentifier
 
@@ -468,7 +468,7 @@ final class KeyCatAppActivityMonitor {
             return monitor
         }
 
-        let monitor = KeyCatWindowActivityMonitor()
+        let monitor = DeskCatWindowActivityMonitor()
 
         monitor.onImmediateEvent = {
             [weak self] event, pid in
@@ -820,7 +820,7 @@ final class KeyCatAppActivityMonitor {
             "com.apple.controlcenter",
             "com.apple.notificationcenterui",
             "com.apple.Spotlight",
-            "com.local.keycat"
+            Bundle.main.bundleIdentifier ?? "com.local.keycat"
         ]
 
         guard !excluded.contains(bundle) else {
@@ -1472,7 +1472,7 @@ final class KeyCatAppActivityMonitor {
     }
 
     static func recordInput(
-        store: KeyCatStatisticsStore,
+        store: DeskCatStatisticsStore,
         category: String,
         count: Int64
     ) {

@@ -138,7 +138,7 @@ private final class FeedbackOverlayPanel: NSPanel {
 }
 
 @MainActor
-final class KeyCatFeedbackOverlay {
+final class DeskCatFeedbackOverlay {
     private weak var app: AppDelegate?
     private let channels = ["clipboard", "system", "activity"]
     private final class Card {

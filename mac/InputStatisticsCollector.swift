@@ -2,9 +2,9 @@ import Cocoa
 import Carbon
 
 @MainActor
-final class KeyCatInputCollector {
+final class DeskCatInputCollector {
 
-    private let store: KeyCatStatisticsStore
+    private let store: DeskCatStatisticsStore
 
     private var lastMouseScroll: TimeInterval = -100
     private var lastButton: [String: TimeInterval] = [:]
@@ -14,7 +14,7 @@ final class KeyCatInputCollector {
     private var maximumFingers = 0
     private var sessionGestures = Set<String>()
 
-    init(store: KeyCatStatisticsStore) {
+    init(store: DeskCatStatisticsStore) {
         self.store = store
     }
 
@@ -214,7 +214,7 @@ final class KeyCatInputCollector {
             ? shiftedCharacters[base] ?? base
             : base
 
-        let value = KeyCatCharacterMode.convert(
+        let value = DeskCatCharacterMode.convert(
             englishValue,
             chinese: chinese
         )
@@ -240,7 +240,7 @@ final class KeyCatInputCollector {
         guard !IsSecureEventInputEnabled()
         else { return }
 
-        let chinese = KeyCatCharacterMode.isChinese()
+        let chinese = DeskCatCharacterMode.isChinese()
 
         guard let character = physicalCharacter(
             code: code,
@@ -289,7 +289,7 @@ final class KeyCatInputCollector {
             count: count
         )
 
-        KeyCatAppActivityMonitor.recordInput(
+        DeskCatAppActivityMonitor.recordInput(
             store: store,
             category: category,
             count: count

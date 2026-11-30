@@ -803,7 +803,7 @@ function showDetails(parent) {
 }
 
 function showDatabase(parent) {
-  const node = card('KeyCatStatistics.sqlite');
+  const node = card('DeskCatStatistics.sqlite');
 
   const started = inputData.started_ms
     ? new Date(inputData.started_ms).toLocaleString()
@@ -977,7 +977,7 @@ function drawExpandedCard() {
     y += 25;
   }
 
-  line('KeyCat 输入统计', null, true);
+  line('DeskCat 输入统计', null, true);
   line(`范围：${queryRange()}`, null);
 
   for (const [, label, categories] of metricGroups) {

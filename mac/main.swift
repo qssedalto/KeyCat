@@ -1,7 +1,7 @@
 import Cocoa
 import WebKit
 
-/// `KeyCat --snapshot <file.png> [--js <setup>]` renders the bundled scene in the app's own WKWebView,
+/// `DeskCat --snapshot <file.png> [--js <setup>]` renders the bundled scene in the app's own WKWebView,
 /// presses a key, and writes what WebKit drew. Used to check WebGL and transparency.
 @MainActor
 final class SnapshotRunner: NSObject, WKNavigationDelegate {
@@ -57,7 +57,7 @@ final class SnapshotRunner: NSObject, WKNavigationDelegate {
     }
 }
 
-/// `KeyCat --settings-check <file.png>` opens the 调节 window, moves its first slider the way a
+/// `DeskCat --settings-check <file.png>` opens the 调节 window, moves its first slider the way a
 /// user would, prints what got saved, draws the window to the file and puts the old setting back.
 @MainActor
 final class SettingsCheck {
@@ -93,7 +93,7 @@ final class SettingsCheck {
     }
 }
 
-/// `KeyCat --pair-check <dir>` puts two cats side by side (nearly invisible), has the first swat
+/// `DeskCat --pair-check <dir>` puts two cats side by side (nearly invisible), has the first swat
 /// the second, prints what each page knows about the other and snapshots both into <dir>.
 @MainActor
 final class PairCheck {

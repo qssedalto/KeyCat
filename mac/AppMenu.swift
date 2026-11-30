@@ -55,13 +55,13 @@ extension AppDelegate {
     }
 
     /// Things to do first, then the settings in three groups (the cat, the desk, its habits), then
-    /// window and app items. Same order and wording as the Windows tray.
+    /// window and app items.
     func buildMenu(_ menu: NSMenu) {
         menu.addItem(toggle(pomodoro ? "结束番茄钟" : "开始番茄钟", pomodoro) { $0.pomodoro.toggle() })
         menu.addItem(item("今日小结…") { $0.stats.show() })
         menu.addItem(item("拍一张动图（3 秒）") { $0.main.js("cat.record(3)") })
         menu.addItem(group("截图与悬浮卡片", [
-            item("区域截图（Fn + F3）") { $0.screenshots.capture() },
+            item("局部截图（Fn + F3）") { $0.screenshots.capture() },
             toggle("启用 Fn + F3", screenshots.shortcutEnabled) { $0.screenshots.shortcutEnabled.toggle() },
             item("显示全部截图卡片") { $0.screenshots.showAll() },
             item("隐藏全部截图卡片") { $0.screenshots.hideAll() },
@@ -101,7 +101,7 @@ extension AppDelegate {
             menu.addItem(updateItem())
             menu.addItem(.separator())
         }
-        menu.addItem(item("退出 DeskPaw") { _ in NSApp.terminate(nil) })
+        menu.addItem(item("退出 DeskCat") { _ in NSApp.terminate(nil) })
     }
 
     /// The cat itself: coat and size first, then the details.
@@ -152,7 +152,7 @@ extension AppDelegate {
         return parent
     }
 
-    /// Same wording as the Windows tray. 重启 swaps the new app in on the way out (applicationWillTerminate).
+    /// 重启 swaps the new app in on the way out (applicationWillTerminate).
     private func updateItem() -> NSMenuItem {
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
         guard updater.enabled else { return note("v\(version)（不在「应用程序」文件夹里，不自动更新）") }

@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>KeyCat 键盘猫</title>
-<meta name="description" content="一只趴在键盘上的桌面猫：你打字它伸爪按键，动鼠标它扭头看。免费，支持 macOS 和 Windows。">
-<meta property="og:title" content="KeyCat 键盘猫">
+<title>DeskCat 键盘猫</title>
+<meta name="description" content="一只趴在键盘上的桌面猫：你打字它伸爪按键，动鼠标它扭头看。免费，仅支持 macOS。">
+<meta property="og:title" content="DeskCat 键盘猫">
 <meta property="og:description" content="一只趴在键盘上的桌面猫：你打字它伸爪按键，动鼠标它扭头看。">
-<meta property="og:image" content="keycat.gif">
+<meta property="og:image" content="deskcat.gif">
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐈‍⬛</text></svg>">
 <style>
   :root {
@@ -173,8 +173,8 @@
 <body>
 <div class="wrap">
   <header>
-    <a class="brand" href="./"><span>🐈‍⬛</span>KeyCat</a>
-    <a class="gh" href="https://github.com/ElloboDK/KeyCat">
+    <a class="brand" href="./"><span>🐈‍⬛</span>DeskCat</a>
+    <a class="gh" href="https://github.com/qssedalto/KeyCat">
       <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
       GitHub
     </a>
@@ -183,14 +183,14 @@
   <main>
     <div class="hero">
       <div>
-        <h1>一只趴在<br>你<em>键盘</em>上的猫</h1>
+        <h1>你的<br><em>桌面伙伴</em> DeskCat</h1>
         <p class="lede">你打字，它伸爪按键；你晃鼠标，它扭头盯着看；摸摸头会眯眼，没人理就睡着，烦到了会用尾巴捶桌。免费，不联网，不记录你输入的内容。</p>
         <div class="cta">
-          <a class="btn" id="dl" href="https://github.com/ElloboDK/KeyCat/releases/latest">
+          <a class="btn" id="dl" href="https://github.com/qssedalto/KeyCat/releases/latest">
             <svg id="dl-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12m0 0l-5-5m5 5l5-5M4 21h16"/></svg>
-            <span><b id="dl-label">免费下载</b><small id="dl-sub">macOS 13+ · Windows 10+</small></span>
+            <span><b id="dl-label">免费下载</b><small id="dl-sub">macOS 13+ · Intel / Apple 芯片</small></span>
           </a>
-          <span class="alt" id="dl-alt"><a href="#install">其他系统和安装说明</a></span>
+          <span class="alt" id="dl-alt"><a href="#install">安装说明</a></span>
         </div>
         <div class="stats">
           <div class="stat"><b id="downloads">—</b><span>累计下载</span></div>
@@ -200,7 +200,7 @@
       </div>
       <div class="right">
         <div class="stage" id="stage">
-          <iframe id="cat" src="cat/index.html" title="KeyCat 实时演示" tabindex="-1"></iframe>
+          <iframe id="cat" src="cat/index.html" title="DeskCat 实时演示" tabindex="-1"></iframe>
           <div class="hint" id="hint">在这页敲敲键盘、晃晃鼠标，或者摸摸它的头</div>
         </div>
         <div class="coats" id="coats" aria-label="毛色"></div>
@@ -215,6 +215,7 @@
         <div class="feature"><div class="ico">😾</div><h3>有自己的脾气</h3><p>摸头会眯眼，太久没人理会睡着，被烦到了会竖起耳朵、用尾巴捶桌子。</p></div>
         <div class="feature"><div class="ico">🎨</div><h3>11 种毛色</h3><p>黑猫、橘猫、三花、暹罗、布偶、德文卷毛……还能换眼睛颜色、加项圈和腮红。</p></div>
         <div class="feature"><div class="ico">📺</div><h3>直播友好</h3><p>大小可调，打开鼠标穿透后点击直接落到下层窗口，猫照常显示和反应。</p></div>
+        <div class="feature"><div class="ico">✂️</div><h3>局部截图</h3><p>Fn + F3 选择区域，截图固定在桌面，支持文字识别。</p></div>
         <div class="feature"><div class="ico">🔒</div><h3>不偷看</h3><p>只知道按的是哪个键，不记录输入内容；除了检查更新不联网，开源可查。</p></div>
       </div>
     </section>
@@ -227,71 +228,35 @@
           <div class="req">macOS 13 及以上，Intel 和 Apple 芯片都支持</div>
           <ol>
             <li><b>推荐：</b>打开「终端」，粘贴这行命令回车，会装到「应用程序」并打开：
-              <div class="cmd"><pre id="mac-cmd">curl -L -o /tmp/KeyCat-macOS.zip https://github.com/ElloboDK/KeyCat/releases/latest/download/KeyCat-macOS.zip &amp;&amp; unzip -qo /tmp/KeyCat-macOS.zip -d /Applications &amp;&amp; open /Applications/KeyCat.app</pre><button class="copy" data-copy="mac-cmd">复制</button></div>
+              <div class="cmd"><pre id="mac-cmd">curl -L -o /tmp/DeskCat-macOS.zip https://github.com/qssedalto/KeyCat/releases/latest/download/DeskCat-macOS.zip &amp;&amp; unzip -qo /tmp/DeskCat-macOS.zip -d /Applications &amp;&amp; open /Applications/DeskCat.app</pre><button class="copy" data-copy="mac-cmd">复制</button></div>
             </li>
-            <li>首次启动在「系统设置 → 隐私与安全性 → 输入监控」里允许 KeyCat，再重新打开它。</li>
-            <li>用浏览器下载的话，解压后拖进「应用程序」；提示「已损坏」时在终端执行 <code>xattr -dr com.apple.quarantine /Applications/KeyCat.app</code>。</li>
+            <li>首次启动在「系统设置 → 隐私与安全性 → 输入监控」里允许 DeskCat，再重新打开它。</li>
+            <li>用浏览器下载的话，解压后拖进「应用程序」；提示「已损坏」时在终端执行 <code>xattr -dr com.apple.quarantine /Applications/DeskCat.app</code>。</li>
           </ol>
-          <a class="dl" href="https://github.com/ElloboDK/KeyCat/releases/latest/download/KeyCat-macOS.zip">下载 KeyCat-macOS.zip</a>
-        </div>
-        <div class="os" id="os-win">
-          <h3>Windows <span class="tag" hidden>你的系统</span></h3>
-          <div class="req">Windows 10 / 11，安装包只有几 MB</div>
-          <ol>
-            <li>下载 <code>KeyCat-Windows-Setup.exe</code> 并运行。</li>
-            <li>SmartScreen 拦截时点「更多信息 → 仍要运行」。</li>
-            <li>猫住在托盘里，右键猫或托盘图标打开菜单。玩游戏时猫没反应，就在菜单里打开「以管理员身份运行」。</li>
-          </ol>
-          <a class="dl" href="https://github.com/ElloboDK/KeyCat/releases/latest/download/KeyCat-Windows-Setup.exe">下载 KeyCat-Windows-Setup.exe</a>
+          <a class="dl" href="https://github.com/qssedalto/KeyCat/releases/latest/download/DeskCat-macOS.zip">下载 DeskCat-macOS.zip</a>
         </div>
       </div>
     </section>
   </main>
 
   <footer>
-    <p>两个平台都会自动更新，装一次就好。历史版本见 <a href="https://github.com/ElloboDK/KeyCat/releases">Releases</a>。</p>
-    <p>KeyCat 是个人学习项目，仅供个人使用和交流，不用于商业分发。</p>
+    <p>macOS 版支持自动更新。历史版本见 <a href="https://github.com/qssedalto/KeyCat/releases">Releases</a>。</p>
+    <p>DeskCat 是个人学习项目，仅供个人使用和交流，不用于商业分发。</p>
   </footer>
 </div>
 
 <script>
 'use strict';
 (() => {
-  const REPO = 'ElloboDK/KeyCat';
+  const REPO = 'qssedalto/KeyCat';
   const LATEST = `https://github.com/${REPO}/releases/latest/download/`;
   const $ = id => document.getElementById(id);
 
-  // Which installer to offer. iPads report themselves as Macs, so touch screens are left out.
-  function detectOS() {
-    const ua = navigator.userAgent;
-    const platform = (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '';
-    if (/Android|iPhone|iPad|iPod/i.test(ua) || (/Mac/.test(platform) && navigator.maxTouchPoints > 1)) return 'mobile';
-    if (/Win/i.test(platform) || /Windows/.test(ua)) return 'win';
-    if (/Mac/i.test(platform) || /Mac OS X/.test(ua)) return 'mac';
-    return 'other';
-  }
-  const APPLE = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.37 12.6c-.02-2.2 1.8-3.26 1.88-3.31-1.03-1.5-2.62-1.7-3.18-1.73-1.35-.14-2.64.8-3.33.8-.69 0-1.74-.78-2.87-.76-1.47.02-2.83.86-3.59 2.18-1.53 2.66-.39 6.6 1.1 8.75.73 1.05 1.6 2.24 2.73 2.2 1.1-.05 1.51-.71 2.84-.71 1.32 0 1.7.71 2.86.69 1.18-.02 1.93-1.07 2.65-2.13.84-1.22 1.18-2.4 1.2-2.46-.03-.01-2.3-.88-2.3-3.52zM14.2 6.13c.6-.73 1.01-1.75.9-2.76-.87.04-1.92.58-2.54 1.31-.56.64-1.05 1.67-.92 2.66.97.08 1.96-.49 2.56-1.21z"/></svg>';
-  const WINDOWS = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3 5.1l7.4-1v7.1H3V5.1zm0 13.8l7.4 1v-7H3v6zm8.3 1.1L21 21.3v-8.4h-9.7v7.1zm0-15.9v7.2H21V2.7l-9.7 1.4z"/></svg>';
-
-  const os = detectOS();
-  if (os === 'mac' || os === 'win') {
-    const mac = os === 'mac';
-    $('dl').href = LATEST + (mac ? 'KeyCat-macOS.zip' : 'KeyCat-Windows-Setup.exe');
-    $('dl-ico').outerHTML = mac ? APPLE : WINDOWS;
-    $('dl-label').textContent = mac ? '下载 macOS 版' : '下载 Windows 版';
-    $('dl-sub').textContent = mac ? 'macOS 13+ · Intel / Apple 芯片' : 'Windows 10 / 11 · 64 位';
-    const other = mac ? ['Windows 版', 'KeyCat-Windows-Setup.exe'] : ['macOS 版', 'KeyCat-macOS.zip'];
-    $('dl-alt').innerHTML = (mac ? '<a href="#install">终端一键安装</a> · ' : '')
-      + `也有 <a href="${LATEST + other[1]}">${other[0]}</a>`;
-    const card = $(mac ? 'os-mac' : 'os-win');
-    card.classList.add('mine');
-    card.querySelector('.tag').hidden = false;
-    if (!mac) card.parentNode.prepend(card);
-  } else {
-    $('dl').href = '#install';
-    $('dl-label').textContent = os === 'mobile' ? '在电脑上安装' : '选择安装包';
-    $('dl-sub').textContent = os === 'mobile' ? 'KeyCat 是 Mac / Windows 桌面应用' : '目前支持 macOS 和 Windows';
-  }
+  // The project distributes a single macOS installer.
+  $('dl').href = LATEST + 'DeskCat-macOS.zip';
+  $('dl-label').textContent = '下载 macOS 版';
+  $('dl-sub').textContent = 'macOS 13+ · Intel / Apple 芯片';
+  $('dl-alt').innerHTML = '<a href="#install">终端一键安装</a>';
 
   for (const b of document.querySelectorAll('.copy')) {
     b.addEventListener('click', async () => {
@@ -306,7 +271,7 @@
     });
   }
 
-  // Downloads: every macOS zip and Windows installer across all releases. stats.json is written
+  // Downloads: macOS packages across releases. stats.json is written
   // when the site deploys (and every few hours after), so the number shows even when the GitHub
   // API turns a visitor away: without a token it allows 60 requests an hour per IP, which a
   // shared office or carrier address runs through quickly. The live count then replaces it.
@@ -332,7 +297,7 @@
     requestAnimationFrame(step);
   }
   async function live() {
-    const KEY = 'keycat.stats';
+    const KEY = 'deskcat.stats';
     try {
       const cached = JSON.parse(localStorage.getItem(KEY) || 'null');
       if (cached && Date.now() - cached.at < 10 * 60 * 1000) return cached;
@@ -341,7 +306,7 @@
     if (!res.ok) throw new Error(res.status);
     const releases = (await res.json()).filter(r => !r.draft && !r.prerelease);
     let downloads = 0;
-    for (const r of releases) for (const a of r.assets) if (/\.(zip|exe)$/i.test(a.name)) downloads += a.download_count;
+    for (const r of releases) for (const a of r.assets) if (/-macOS\.zip$/i.test(a.name)) downloads += a.download_count;
     const s = { at: Date.now(), downloads, version: releases[0] && releases[0].tag_name, published: releases[0] && releases[0].published_at };
     try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) { /* storage unavailable */ }
     return s;
@@ -364,7 +329,7 @@
   const frame = $('cat'), stage = $('stage');
   const cat = () => frame.contentWindow && frame.contentWindow.cat;
   let coat = 'black';
-  try { coat = localStorage.getItem('keycat.coat') || 'black'; } catch (e) { /* storage unavailable */ }
+  try { coat = localStorage.getItem('deskcat.coat') || 'black'; } catch (e) { /* storage unavailable */ }
   for (const [name, id, swatch] of COATS) {
     const b = document.createElement('button');
     b.className = 'coat';
@@ -374,7 +339,7 @@
       coat = id;
       for (const o of document.querySelectorAll('.coat')) o.setAttribute('aria-pressed', o === b);
       cat() && cat().options({ coat });
-      try { localStorage.setItem('keycat.coat', coat); } catch (e) { /* storage unavailable */ }
+      try { localStorage.setItem('deskcat.coat', coat); } catch (e) { /* storage unavailable */ }
     });
     $('coats').append(b);
   }

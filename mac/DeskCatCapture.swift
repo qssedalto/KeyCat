@@ -4,9 +4,9 @@ import Vision
 
 /// Explicit, user-initiated captures only. Never records a screen stream.
 @MainActor
-final class DeskPawCaptureController {
+final class DeskCatCaptureController {
     private weak var app: AppDelegate?
-    private var cards: [UUID: DeskPawCaptureCard] = [:]
+    private var cards: [UUID: DeskCatCaptureCard] = [:]
     private var task: Process?
     private var temporaryDirectory: URL?
     private var hiddenWindows: [NSWindow] = []
@@ -53,18 +53,18 @@ final class DeskPawCaptureController {
         guard !pending, !stopping, let app else { return }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
             app.systemFeedback("请授予屏幕录制权限")
-            app.log("DeskPaw capture: screen recording permission not granted")
+            app.log("DeskCat capture: screen recording permission not granted")
             return
         }
         pending = true
         let directory = FileManager.default.temporaryDirectory
-            .appendingPathComponent("DeskPaw-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("DeskCat-\(UUID().uuidString)", isDirectory: true)
         do {
             try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
                                                     attributes: [.posixPermissions: 0o700])
         } catch {
             pending = false
-            app.log("DeskPaw capture temp directory: \(error.localizedDescription)")
+            app.log("DeskCat capture temp directory: \(error.localizedDescription)")
             app.systemFeedback("无法创建截图临时目录")
             return
         }
@@ -79,6 +79,7 @@ final class DeskPawCaptureController {
             guard let self, !self.stopping, self.pending else { return }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            // -i enables interactive selection; -s forces region selection (no window/full-screen mode).
             process.arguments = ["-i", "-s", "-x", "-t", "png", output.path]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
@@ -91,7 +92,7 @@ final class DeskPawCaptureController {
             self.task = process
             do { try process.run() }
             catch {
-                self.app?.log("DeskPaw screenshot launch: \(error.localizedDescription)")
+                self.app?.log("DeskCat screenshot launch: \(error.localizedDescription)")
                 self.finish(output: output, status: -1)
                 self.app?.systemFeedback("无法启动截图")
             }
@@ -112,10 +113,10 @@ final class DeskPawCaptureController {
         guard status == 0, let data = try? Data(contentsOf: output),
               let image = NSImage(data: data), image.isValid else {
             // Esc and empty selections are normal cancellations; no card or count.
-            app?.log("DeskPaw capture ended without image (status \(status))")
+            app?.log("DeskCat capture ended without image (status \(status))")
             return
         }
-        let card = DeskPawCaptureCard(data: data, image: image, owner: self)
+        let card = DeskCatCaptureCard(data: data, image: image, owner: self)
         cards[card.id] = card
         card.panel.ignoresMouseEvents = clickThrough
         card.panel.orderFrontRegardless()
@@ -157,18 +158,18 @@ final class DeskPawCaptureController {
 }
 
 @MainActor
-private final class DeskPawImageView: NSImageView {
+private final class DeskCatImageView: NSImageView {
     var zoom: ((CGFloat) -> Void)?
     override func magnify(with event: NSEvent) { zoom?(1 + event.magnification) }
 }
 
 @MainActor
-final class DeskPawCaptureCard: NSObject, NSWindowDelegate {
+final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
     let id = UUID()
     let panel: NSPanel
-    private weak var owner: DeskPawCaptureController?
+    private weak var owner: DeskCatCaptureController?
     private let data: Data
-    private let imageView = DeskPawImageView()
+    private let imageView = DeskCatImageView()
     private let textView = NSTextView()
     private let scrollView = NSScrollView()
     private let root = NSView()
@@ -180,7 +181,7 @@ final class DeskPawCaptureCard: NSObject, NSWindowDelegate {
     private var opacityIndex = 0
     private let opacities: [CGFloat] = [1, 0.8, 0.6, 0.4]
 
-    init(data: Data, image: NSImage, owner: DeskPawCaptureController) {
+    init(data: Data, image: NSImage, owner: DeskCatCaptureController) {
         self.data = data
         self.owner = owner
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
@@ -195,7 +196,7 @@ final class DeskPawCaptureCard: NSObject, NSWindowDelegate {
         panel = NSPanel(contentRect: rect, styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                         backing: .buffered, defer: false)
         super.init()
-        panel.title = "DeskPaw · 截图"
+        panel.title = "DeskCat · 截图"
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = false
         panel.becomesKeyOnlyIfNeeded = true
@@ -283,7 +284,7 @@ final class DeskPawCaptureCard: NSObject, NSWindowDelegate {
 
     @objc private func save() {
         let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Pictures/DeskPaw", isDirectory: true)
+            .appendingPathComponent("Pictures/DeskCat", isDirectory: true)
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("Screenshot-\(stamp.string(from: Date()))-\(id.uuidString.prefix(8)).png")
@@ -292,7 +293,7 @@ final class DeskPawCaptureCard: NSObject, NSWindowDelegate {
             try data.write(to: url, options: .atomic)
             NSWorkspace.shared.activateFileViewerSelecting([url])
             owner?.feedback("截图已保存")
-        } catch { owner?.feedback("截图保存失败"); NSLog("DeskPaw capture save: %@", error.localizedDescription) }
+        } catch { owner?.feedback("截图保存失败"); NSLog("DeskCat capture save: %@", error.localizedDescription) }
     }
 
     @objc private func changeOpacity() {
@@ -341,7 +342,7 @@ final class DeskPawCaptureCard: NSObject, NSWindowDelegate {
                 case .failure(let error):
                     self.ocrButton.title = "OCR"
                     self.owner?.feedback("文字识别失败")
-                    NSLog("DeskPaw OCR: %@", error.localizedDescription)
+                    NSLog("DeskCat OCR: %@", error.localizedDescription)
                 }
             }
         }

@@ -2,7 +2,7 @@ import Cocoa
 import CoreGraphics
 
 @MainActor
-final class KeyCatCapsLockMonitor {
+final class DeskCatCapsLockMonitor {
 
     private weak var app: AppDelegate?
 

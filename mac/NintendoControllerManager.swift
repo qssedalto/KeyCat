@@ -145,6 +145,6 @@ final class NintendoControllerManager {
     // Example bridge, invoke from onEvent. Existing WebKit loading/ready gates still apply.
     static func send(_ event: [String: Any], to webView: WKWebView) {
         guard let d = try? JSONSerialization.data(withJSONObject: event), let json = String(data:d,encoding:.utf8) else { return }
-        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: \(json)}))", completionHandler: nil)
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: \(json)}))", completionHandler: nil)
     }
 }

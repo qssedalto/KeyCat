@@ -109,7 +109,7 @@ private func readMonitorControlLevels() -> [String: Double] {
 // Tracks MonitorControl's normalized control values, not measured luminance.
 // Exact active-display name + ID matching excludes disconnected display history.
 @MainActor
-private final class KeyCatMonitorControlBrightness {
+private final class DeskCatMonitorControlBrightness {
     struct Reading: Equatable {
         let key: String
         let value: Double
@@ -192,7 +192,7 @@ private final class KeyCatMonitorControlBrightness {
 // Audio and native brightness are sampled during an adjustment; MonitorControl
 // is also watched at a low rate for its menu-bar slider changes.
 @MainActor
-final class KeyCatAdjustmentMonitor {
+final class DeskCatAdjustmentMonitor {
     private weak var app: AppDelegate?
     private var code: String?
     private var deadline: TimeInterval = 0
@@ -202,7 +202,7 @@ final class KeyCatAdjustmentMonitor {
     private var initialDisplays: [CGDirectDisplayID: Int] = [:]
     private var selectedDisplay: CGDirectDisplayID?
     private var requestedAt: TimeInterval = 0
-    private let monitorControl = KeyCatMonitorControlBrightness()
+    private let monitorControl = DeskCatMonitorControlBrightness()
     private var monitorControlEnabled = false
     private var brightnessAdjustment: Bool { code == "F1" || code == "F2" }
     private func displayName(_ id: CGDirectDisplayID) -> String? {

@@ -6,8 +6,10 @@ set -eu
 cd "$(dirname "$0")/.."
 APP="$1"
 DIR="$PWD/signing"
-KC="$DIR/KeyCat.keychain-db"
-NAME="KeyCat Local Signing"
+KC="$DIR/DeskCat.keychain-db"
+NAME="DeskCat Local Signing"
+# Reuse the original identity; generating a new certificate would invalidate grants.
+if [ ! -f "$KC" ] && [ -f "$DIR/KeyCat.keychain-db" ]; then KC="$DIR/KeyCat.keychain-db"; fi
 if [ ! -f "$KC" ]; then
     mkdir -p "$DIR"
     ( umask 077; openssl rand -hex 16 > "$DIR/password" )
