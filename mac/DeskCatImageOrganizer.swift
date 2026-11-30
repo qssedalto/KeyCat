@@ -76,11 +76,11 @@ final class DeskCatImageOrganizer {
     }
 
     func start() {
-        queue.async {
+        queue.async { [self] in
             guard self.timer == nil else { return }
             let t = DispatchSource.makeTimerSource(queue: self.queue)
             t.schedule(deadline: .now(), repeating: .seconds(5), leeway: .seconds(1))
-            t.setEventHandler { [weak self] in self?.scan(force: false) }
+            t.setEventHandler { [weak self = self] in self?.scan(force: false) }
             self.timer = t
             t.resume()
         }
