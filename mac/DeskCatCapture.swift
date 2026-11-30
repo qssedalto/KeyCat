@@ -30,6 +30,8 @@ final class DeskCatCaptureController {
             return
         }
         if sound.isPlaying { sound.stop() }
+        // Relative playback gain; Core Audio applies the current system output volume.
+        sound.volume = 0.4
         if !sound.play() { app?.log("DeskCat capture: could not play native shutter sound") }
     }
 
