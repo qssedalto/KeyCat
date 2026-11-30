@@ -142,12 +142,12 @@ private final class DeskCatSelectionView: NSView {
         clamp(CGPoint(x: viewport.minX + point.x * px,
                       y: viewport.minY + point.y * py), in: frozen.pixelBounds)
     }
-    private func display(_ point: CGPoint) -> CGPoint {
+    private func viewPoint(fromPixel point: CGPoint) -> CGPoint {
         CGPoint(x: (point.x - viewport.minX) / px,
                 y: (point.y - viewport.minY) / py)
     }
-    private func display(_ rect: CGRect) -> CGRect {
-        CGRect(origin: display(rect.origin), size: CGSize(width: rect.width / px, height: rect.height / py))
+    private func viewRect(fromPixels rect: CGRect) -> CGRect {
+        CGRect(origin: viewPoint(fromPixel: rect.origin), size: CGSize(width: rect.width / px, height: rect.height / py))
     }
     private func snap(_ p: CGPoint) -> CGPoint {
         clamp(CGPoint(x: p.x.rounded(), y: p.y.rounded()), in: frozen.pixelBounds)
@@ -397,11 +397,11 @@ private final class DeskCatSelectionView: NSView {
         super.draw(dirtyRect)
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current?.imageInterpolation = zoom > 1 ? .none : .high
-        let imageRect = display(frozen.pixelBounds)
+        let imageRect = viewRect(fromPixels: frozen.pixelBounds)
         screenImage.draw(in: imageRect, from: .zero, operation: .copy, fraction: 1)
         NSGraphicsContext.restoreGraphicsState()
         if anchor != nil, let selection {
-            let rect = display(selection)
+            let rect = viewRect(fromPixels: selection)
             let dim = NSBezierPath(rect: bounds)
             let visible = rect.intersection(bounds)
             if !visible.isNull, !visible.isEmpty { dim.appendRect(visible) }
@@ -410,7 +410,7 @@ private final class DeskCatSelectionView: NSView {
             outline(NSBezierPath(rect: rect))
         }
         if let p = pointer {
-            let point = display(p)
+            let point = viewPoint(fromPixel: p)
             drawCrosshair(at: point, guides: anchor == nil)
             if modifiers.contains(.option) { drawMagnifier(at: p, near: point) }
         }
