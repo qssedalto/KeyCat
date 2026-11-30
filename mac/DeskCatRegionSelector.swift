@@ -1,5 +1,6 @@
 import Cocoa
 import CoreGraphics
+import QuartzCore
 
 /// Frozen-display selection, in original image pixels. Zoom never changes the output resolution.
 @MainActor
@@ -40,22 +41,36 @@ final class DeskCatRegionSelector {
             view.autoresizingMask = [.width, .height]
             view.cancel = { [weak self] in self?.cancel() }
             view.selected = { [weak self] rect in self?.finish(frozen.crop(rect)) }
-            panel.contentView = view
+            // The frozen image is composited once, underneath a transparent selection layer.
+            // Moving the pointer must not repaint the full-resolution screenshot.
+            let root = NSView(frame: view.frame)
+            root.wantsLayer = true
+            let background = NSView(frame: root.bounds)
+            background.autoresizingMask = [.width, .height]
+            background.wantsLayer = true
+            root.addSubview(background)
+            view.installBackground(in: background)
+            view.wantsLayer = true
+            view.layerContentsRedrawPolicy = .onSetNeedsDisplay
+            root.addSubview(view)
+            panel.contentView = root
             panel.initialFirstResponder = view
             panels.append(panel)
         }
         guard !panels.isEmpty else { cancel(); return }
+        // Hide the system cursor before showing any selection panel.
+        // The view also owns an invisible cursor rect, so AppKit cannot restore the arrow.
+        NSCursor.hide()
+        cursorHidden = true
         // All snapshots have been captured before any overlay becomes visible.
         for panel in panels { panel.orderFrontRegardless() }
         let pointer = NSEvent.mouseLocation
         let active = panels.first { $0.frame.contains(pointer) } ?? panels[0]
         active.makeKeyAndOrderFront(nil)
-        if let view = active.contentView as? DeskCatSelectionView {
+        if let view = active.initialFirstResponder as? DeskCatSelectionView {
             active.makeFirstResponder(view)
             view.enter(at: active.convertPoint(fromScreen: pointer))
         }
-        NSCursor.hide()
-        cursorHidden = true
         screenObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -78,9 +93,13 @@ final class DeskCatRegionSelector {
         screenObserver = nil
         for token in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         workspaceObservers.removeAll()
-        if cursorHidden { NSCursor.unhide(); cursorHidden = false }
         for panel in panels { panel.orderOut(nil); panel.close() }
         panels.removeAll()
+        if cursorHidden {
+            NSCursor.arrow.set()
+            NSCursor.unhide()
+            cursorHidden = false
+        }
         done(image)
     }
 }
@@ -94,8 +113,13 @@ private final class DeskCatSelectionPanel: NSPanel {
 @MainActor
 private final class DeskCatSelectionView: NSView {
     private let frozen: DeskCatFrozenScreen
-    private let screenImage: NSImage
+    private let imageLayer = CALayer()
     private let backingScale: CGFloat
+    private static let invisibleCursor = NSCursor(
+        image: NSImage(size: NSSize(width: 16, height: 16), flipped: false) { rect in
+            NSGraphicsContext.current?.cgContext.clear(rect)
+            return true
+        }, hotSpot: .zero)
     private var tracking: NSTrackingArea?
     private var pointer: CGPoint?
     private var lastPhysical: CGPoint?
@@ -111,14 +135,45 @@ private final class DeskCatSelectionView: NSView {
 
     init(frame: NSRect, frozen: DeskCatFrozenScreen, backingScale: CGFloat) {
         self.frozen = frozen
-        self.screenImage = NSImage(cgImage: frozen.image, size: frozen.pixelBounds.size)
         self.backingScale = max(1, backingScale)
         self.viewport = frozen.pixelBounds
         super.init(frame: frame)
     }
     required init?(coder: NSCoder) { nil }
-    override var isOpaque: Bool { true }
+    override var isOpaque: Bool { false }
     override var acceptsFirstResponder: Bool { true }
+
+    func installBackground(in host: NSView) {
+        guard let backing = host.layer else { return }
+        backing.masksToBounds = true
+        imageLayer.contents = frozen.image
+        imageLayer.contentsGravity = .resize
+        imageLayer.contentsScale = backingScale
+        imageLayer.minificationFilter = .linear
+        imageLayer.magnificationFilter = .linear
+        backing.addSublayer(imageLayer)
+        syncBackground()
+    }
+
+    private func syncBackground() {
+        let frame = viewRect(fromPixels: frozen.pixelBounds)
+        guard imageLayer.frame != frame else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        imageLayer.frame = frame
+        imageLayer.magnificationFilter = zoom > 1 ? .nearest : .linear
+        CATransaction.commit()
+    }
+
+    override func layout() {
+        super.layout()
+        syncBackground()
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        addCursorRect(bounds, cursor: Self.invisibleCursor)
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     private var px: CGFloat { viewport.width / max(1, bounds.width) }
@@ -154,6 +209,7 @@ private final class DeskCatSelectionView: NSView {
     }
 
     func enter(at point: CGPoint) {
+        Self.invisibleCursor.set()
         modifiers = NSEvent.modifierFlags
         lastPhysical = point
         if anchor == nil { pointer = source(point) }
@@ -231,6 +287,7 @@ private final class DeskCatSelectionView: NSView {
     override func mouseDown(with event: NSEvent) {
         window?.makeKey()
         window?.makeFirstResponder(self)
+        Self.invisibleCursor.set()
         updateMouse(event)
         guard let p = pointer else { return }
         if anchor == nil { anchor = snap(p); selection = nil }
@@ -300,6 +357,7 @@ private final class DeskCatSelectionView: NSView {
         viewport.origin = CGPoint(x: p.x - relativeX * viewport.width,
                                   y: p.y - relativeY * viewport.height)
         clampViewport()
+        syncBackground()
         needsDisplay = true
     }
     private func keepPointerVisible() {
@@ -311,6 +369,7 @@ private final class DeskCatSelectionView: NSView {
         if p.y < viewport.minY + marginY { viewport.origin.y = p.y - marginY }
         if p.y > viewport.maxY - marginY { viewport.origin.y = p.y + marginY - viewport.height }
         clampViewport()
+        syncBackground()
     }
 
     private func pixelCenter(_ value: CGFloat) -> CGFloat {
@@ -394,12 +453,9 @@ private final class DeskCatSelectionView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        super.draw(dirtyRect)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current?.imageInterpolation = zoom > 1 ? .none : .high
-        let imageRect = viewRect(fromPixels: frozen.pixelBounds)
-        screenImage.draw(in: imageRect, from: .zero, operation: .copy, fraction: 1)
-        NSGraphicsContext.restoreGraphicsState()
+        // Only redraw selection guides, dimming and the optional magnifier.
+        // The original screenshot is retained in the independent background layer.
+        NSGraphicsContext.current?.cgContext.clear(dirtyRect)
         if anchor != nil, let selection {
             let rect = viewRect(fromPixels: selection)
             let dim = NSBezierPath(rect: bounds)

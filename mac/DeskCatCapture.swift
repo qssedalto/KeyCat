@@ -13,6 +13,7 @@ final class DeskCatCaptureController {
     private var selector: DeskCatRegionSelector?
     private var hiddenWindows: [NSWindow] = []
     private var pending = false
+    var isCapturing: Bool { pending }
     private var lastShortcut: TimeInterval = -100
     private var stopping = false
 
