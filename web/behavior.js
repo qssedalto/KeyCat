@@ -14,7 +14,7 @@
     role: 'both', persist: true, outfit: null };
   const S = {
     lastInput: now(), lastKey: -100, lastMouse: -100, mouseDown: false,
-    musicPlaying: false, musicListening: false, lastDeskInput: now(), deskKeys: new Set(), deskMouseDown: false,
+    musicPlaying: false, musicLocked: false, musicListening: false, lastDeskInput: now(), deskKeys: new Set(), deskMouseDown: false,
     nativeMusicIdle: null, nativeMusicHeld: false, nativeMusicAt: -100, musicForcedUntil: -100, musicPoseReport: '', musicBPM: 120, musicPhase: 0, musicPhaseAt: now(),
     cursor: null, cursorSeen: -100, petting: false, petUntil: 0, petX: 0,
     sleep: 0, asleep: false, wakeAt: -100, nextBlink: now() + 3, nextZ: 0,
@@ -307,7 +307,7 @@
     S.lastDeskInput = t;
     // Native HID idle is authoritative when available. Animation callbacks can
     // include synthesized releases, accumulated motion, and repeated reports.
-    if (S.nativeMusicIdle !== null && t-S.nativeMusicAt < 1) return;
+    if (S.musicLocked || (S.nativeMusicIdle !== null && t-S.nativeMusicAt < 1)) return;
     if (t < S.musicForcedUntil) return;
     if (S.musicListening) setListening(false, t);
   }
@@ -318,14 +318,14 @@
     const held = native ? S.nativeMusicHeld : (S.deskMouseDown || S.deskKeys.size || S.rawPadActive);
     const game = false;
     const wanted = S.musicPlaying && !opts.privacy && !game &&
-      (forced || (!held && !S.petting && idle >= MUSIC_IDLE));
+      (S.musicLocked || forced || (!held && !S.petting && idle >= MUSIC_IDLE));
     setListening(wanted, t);
     if (wanted) {
       S.asleep = false;
       S.busyUntil = Math.max(S.busyUntil, t + 0.2);
     }
     const status = !S.musicPlaying ? '未开启' : opts.privacy ? '隐私模式' :
-      game ? '手柄模式优先' : wanted ? '正在听歌 · 外设已收起' :
+      game ? '手柄模式优先' : wanted ? (S.musicLocked ? '正在听歌 · 外设隐藏 · 后台统计' : '正在听歌 · 外设已收起') :
       held ? '检测到按住的键鼠' : S.petting ? '正在互动' : '等待键鼠空闲';
     if (status !== S.musicPoseReport) {
       S.musicPoseReport = status;
@@ -333,7 +333,7 @@
     }
   }
 
-  function mousing(t) { return opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
+  function mousing(t) { return !S.musicListening && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
   // Lying over the keys to make you take a break: your keys still go in under it, its paws stay put.
   function blocking() { return !!S.nag; }
   // 敲键盘 (see `update`) holds down one key at a time; whatever ends the play lets it back up,
@@ -365,6 +365,8 @@
     }
     if (down) { noteInput('key'); S.lastUserKey = t; }
     else if (S.musicPlaying) deskActivity(t);
+    // Preserve input statistics but never animate hidden keys.
+    if (S.musicListening) return;
     // The mouse cat of a pair notices the typing but leaves it to the other one.
     if (opts.role === 'mouse') { if (down) wake(t); return; }
     const k = keyboard.resolve(code);
@@ -2541,6 +2543,7 @@
 
   function showMousePopup(kind, label, symbol) {
     deskActivity();
+    if (S.musicListening) return;
     const isScroll =
       /^(?:Pad)?Scroll(?:Up|Down|Left|Right)$/.test(kind);
 
@@ -2839,6 +2842,7 @@
     physicalMouseMove(dxMM, dyMM) {
       if (!Number.isFinite(dxMM) || !Number.isFinite(dyMM)) return;
       if (Math.abs(dxMM) + Math.abs(dyMM) > 0) deskActivity();
+      if (S.musicListening) return;
       mouseProp.physicalMove(dxMM, dyMM);
       if (S.pointerDevice !== 'mouse') return;
       const t = now();
@@ -2851,6 +2855,7 @@
       const was = S.rawPadActive;
       S.rawPadActive = !!active;
       S.rawPadSeen = true;
+      if (S.musicListening) return;
       if (!active) { if (was) { S.lastMouse = now() - 1.4; deskActivity(); } return; }
       const oldX = K.trackpadProp.offset.x, oldZ = K.trackpadProp.offset.z;
       K.trackpadProp.setContact(x, y);
@@ -2868,6 +2873,7 @@
       if (Math.abs(dx) + Math.abs(dy) === 0) return;
       deskActivity(t);
       if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
+      if (S.musicListening) { noteInput('mouse'); return; }
       S.lastMouse = t;
       // Distance travelled, for the pointer speed that makes the cat curious.
       S.moves.push([t, Math.hypot(dx, dy)]);
@@ -2886,6 +2892,7 @@
       const t = now();
       S.deskMouseDown = !!down;
       deskActivity(t);
+      if (S.musicListening) { if (down) noteInput('mouse'); return; }
       S.mouseDown = down && opts.role !== 'keys';
       S.lastMouse = t;
       if (S.mouseDown && S.pointerDevice !== 'trackpad') {
@@ -2945,9 +2952,11 @@
       }
       updateMusicPose(t);
     },
-    musicPlaying(on) {
+    musicPlaying(on, locked = false) {
       const playing = Boolean(on) && !opts.privacy;
-      if (S.musicPlaying === playing) return;
+      const modeChanged = S.musicLocked !== Boolean(locked);
+      S.musicLocked = Boolean(locked);
+      if (S.musicPlaying === playing && !modeChanged) return;
       S.musicPlaying = playing;
       if (!playing) {
         S.musicForcedUntil = -100;

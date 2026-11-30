@@ -60,22 +60,26 @@ extension AppDelegate {
         menu.addItem(toggle(pomodoro ? "结束番茄钟" : "开始番茄钟", pomodoro) { $0.pomodoro.toggle() })
         menu.addItem(item("今日小结…") { $0.stats.show() })
         menu.addItem(group("音乐与律动", [
-            submenu("听歌模式", [("自动检测播放器", "auto"), ("手动开启（无需播放器识别）", "on"), ("关闭", "off")],
+            submenu("听歌模式", [("自动检测播放器", "auto"), ("手动开启（检测系统音频）", "on"), ("关闭", "off")],
                     selected: musicMode) { $0.musicMode = $1 },
-            note(musicPresentationPlaying ? "听歌已开启 · 空闲 5 秒收起外设" : "听歌未开启"),
+            note(musicMode == "on" ? (musicPresentationPlaying ? "播放中 · 外设持续隐藏，后台统计" : "已开启 · 等待音乐或系统声音") :
+                (musicPresentationPlaying ? "自动模式 · 空闲 5 秒收起外设" : "听歌未开启")),
             note("动画状态：\(musicPoseStatus)"),
-            note(String(format: "键鼠空闲：%.1f 秒", musicIdleReading)),
-            item("立即进入听歌姿态") { $0.musicMode = "on" },
             toggle("实时系统音频节拍检测（需授权）", musicAudioEnabled) {
-                if $0.musicMode == "off" { $0.musicMode = "on" }
-                $0.setMusicAudio(!$0.musicAudioEnabled)
+                let enable = !$0.musicAudioEnabled
+                if enable && $0.musicMode == "off" { $0.musicMode = "auto" }
+                $0.setMusicAudio(enable)
             },
             note(musicBeatMonitor.status),
             note("当前 BPM：\(Int(musicEffectiveBPM.rounded()))" +
-                (musicAudioEnabled && musicBeatMonitor.bpm > 0 ? "（音频估计）" : "（手动节奏）")),
+                (musicUseAudioTempo && musicAudioEnabled && musicBeatMonitor.hasRecentSound && musicBeatMonitor.bpm > 0 ? "（音频估计）" : "（手动节奏）")),
+            toggle("使用音频估计 BPM", musicUseAudioTempo) {
+                $0.musicUseAudioTempo.toggle()
+                $0.publishMusicTempo(resetPhase: false)
+            },
             submenu("手动 BPM", [("60 BPM",60),("80 BPM",80),("100 BPM",100),("120 BPM",120),
                 ("128 BPM",128),("140 BPM",140),("160 BPM",160),("180 BPM",180),("200 BPM",200)],
-                selected: musicManualBPM) { $0.setMusicAudio(false); $0.musicManualBPM = $1 },
+                selected: musicManualBPM) { $0.musicUseAudioTempo = false; $0.musicManualBPM = $1 },
             item("自定义 BPM…") { $0.showCustomMusicBPM() },
             item("跟着歌曲点拍…") { $0.showMusicTapPanel() },
             toggle("允许读取播放器状态（Apple Events）", defaults.bool(forKey: "systemMediaAutomation")) {

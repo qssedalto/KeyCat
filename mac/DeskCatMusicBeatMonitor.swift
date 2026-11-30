@@ -114,6 +114,10 @@ final class DeskCatMusicBeatMonitor {
     private(set) var bpm: Double = 0
     private(set) var confidence: Double = 0
     private(set) var active = false
+    private var lastAudioReport: TimeInterval = -100
+    var hasRecentSound: Bool {
+        active && ProcessInfo.processInfo.systemUptime - lastAudioReport < 2.5
+    }
     var onUpdate: ((Double, Double, Bool, Bool) -> Void)?
     func start() {
         guard stream == nil, task == nil else { return }
@@ -141,6 +145,7 @@ final class DeskCatMusicBeatMonitor {
                 out.report = { [weak self] bpm, confidence, beat, active in
                     DispatchQueue.main.async { [weak self] in
                         guard let self, self.generation == token else { return }
+                        self.lastAudioReport = ProcessInfo.processInfo.systemUptime
                         self.bpm = bpm; self.confidence = confidence; self.active = active
                         self.status = active ? (bpm > 0 ? "已检测节拍" : "正在估计 BPM") : "等待系统声音"
                         self.onUpdate?(bpm, confidence, beat, active)
@@ -176,7 +181,7 @@ final class DeskCatMusicBeatMonitor {
         task?.cancel(); task = nil
         let old = stream
         stream = nil; output = nil
-        bpm = 0; confidence = 0; active = false; status = "未开启"
+        bpm = 0; confidence = 0; active = false; lastAudioReport = -100; status = "未开启"
         onUpdate?(0, 0, false, false)
         if let old { Task { try? await old.stopCapture() } }
     }

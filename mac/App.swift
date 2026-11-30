@@ -68,7 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var lastMusicIdlePoll: TimeInterval = -100
     var musicIdleReading: Double = 0
     var musicPoseStatus = "等待动画页面"
-    var musicManualActivation: TimeInterval = -100
+    var musicUseAudioTempo: Bool {
+        get { defaults.object(forKey: "musicUseAudioTempo") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "musicUseAudioTempo") }
+    }
     lazy var adjustmentMonitor = DeskCatAdjustmentMonitor(app: self)
     lazy var clipboardHUD = CatClipboardHUD(app: self)
     lazy var feedbackOverlay = DeskCatFeedbackOverlay(app: self)
@@ -270,9 +273,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
-        cat.js("cat.musicPlaying(\(musicPresentationPlaying))")
+        cat.js("cat.musicPlaying(\(musicPresentationPlaying),\(musicMode == "on"))")
         cat.js("cat.musicTempo(\(musicEffectiveBPM),false)")
-        if musicMode == "on", musicPresentationPlaying { cat.js("cat.musicEnterNow()") }
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())
@@ -2389,11 +2391,9 @@ extension AppDelegate {
             guard ["auto","on","off"].contains(newValue) else { return }
             defaults.set(newValue, forKey: "musicMode")
             if newValue == "off" { setMusicAudio(false) }
-            musicManualActivation = newValue == "on" ? ProcessInfo.processInfo.systemUptime : -100
+            // Explicitly selecting manual audio mode opts in to sound detection.
+            if newValue == "on", !privacy, !musicAudioEnabled { setMusicAudio(true) }
             publishMusicPresentation()
-            if newValue == "on", !privacy {
-                js("cat.musicEnterNow()")
-            }
         }
     }
     var musicManualBPM: Int {
@@ -2405,16 +2405,17 @@ extension AppDelegate {
     }
     var musicPresentationPlaying: Bool {
         guard !privacy, musicMode != "off" else { return false }
-        return musicMode == "on" || systemStateMonitor.musicPlaying ||
-            (musicAudioEnabled && musicBeatMonitor.active && musicBeatMonitor.bpm > 0)
+        return systemStateMonitor.musicPlaying ||
+            (musicAudioEnabled && musicBeatMonitor.hasRecentSound)
     }
     var musicEffectiveBPM: Double {
-        musicAudioEnabled && musicBeatMonitor.bpm > 0 ? musicBeatMonitor.bpm : Double(musicManualBPM)
+        musicUseAudioTempo && musicAudioEnabled && musicBeatMonitor.hasRecentSound && musicBeatMonitor.bpm > 0
+            ? musicBeatMonitor.bpm : Double(musicManualBPM)
     }
     func publishMusicPresentation() {
         let playing = musicPresentationPlaying
         lastMusicPresentation = playing
-        js("cat.musicPlaying(\(playing))")
+        js("cat.musicPlaying(\(playing),\(musicMode == "on"))")
         publishMusicTempo(resetPhase: false)
     }
     func publishMusicTempo(resetPhase: Bool) {
@@ -2428,9 +2429,11 @@ extension AppDelegate {
                 let playing = self.musicPresentationPlaying
                 if playing != self.lastMusicPresentation {
                     self.lastMusicPresentation = playing
-                    self.js("cat.musicPlaying(\(playing))")
+                    self.js("cat.musicPlaying(\(playing),\(self.musicMode == "on"))")
                 }
-                self.publishMusicTempo(resetPhase: beat && bpm > 0)
+                if self.musicUseAudioTempo {
+                    self.publishMusicTempo(resetPhase: beat && bpm > 0)
+                }
             }
             musicBeatMonitor.start()
         } else {
@@ -2440,7 +2443,7 @@ extension AppDelegate {
     }
     func showMusicTapPanel() {
         if musicMode == "off" { musicMode = "on" }
-        if musicAudioEnabled { setMusicAudio(false) }
+        musicUseAudioTempo = false
         musicTaps.removeAll()
         let alert = NSAlert()
         alert.messageText = "跟着音乐点拍"
@@ -2460,7 +2463,7 @@ extension AppDelegate {
     func showCustomMusicBPM() {
         let alert = NSAlert()
         alert.messageText = "设置手动 BPM"
-        alert.informativeText = "输入 40–220 之间的整数。手动设置将关闭实时节拍检测。"
+        alert.informativeText = "输入 40–220 之间的整数。手动节奏不会关闭系统声音检测。"
         let field = NSTextField(string: String(musicManualBPM))
         field.frame = NSRect(x: 0,y: 0,width: 180,height: 24)
         alert.accessoryView = field
@@ -2470,13 +2473,13 @@ extension AppDelegate {
         if alert.runModal() == .alertFirstButtonReturn,
            let value = Int(field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)),
            (40...220).contains(value) {
-            setMusicAudio(false)
+            musicUseAudioTempo = false
             musicManualBPM = value
         }
     }
     func tapMusicTempo() {
-        // Tapping is an explicit manual override, even if audio analysis was on.
-        if musicAudioEnabled { setMusicAudio(false) }
+        // Tempo selection is independent of sound presence monitoring.
+        musicUseAudioTempo = false
         let t = ProcessInfo.processInfo.systemUptime
         if let last = musicTaps.last, t-last > 2 { musicTaps.removeAll() }
         musicTaps.append(t)
@@ -2493,9 +2496,9 @@ extension AppDelegate {
         let playing = musicPresentationPlaying
         if playing != lastMusicPresentation {
             lastMusicPresentation = playing
-            js("cat.musicPlaying(\(playing))")
+            js("cat.musicPlaying(\(playing),\(musicMode == "on"))")
         }
-        guard playing else { return }
+        guard playing, musicMode == "auto" else { return }
         let t = ProcessInfo.processInfo.systemUptime
         guard t-lastMusicIdlePoll >= 0.20 else { return }
         lastMusicIdlePoll = t
@@ -2510,16 +2513,7 @@ extension AppDelegate {
             heldModifiers.contains { CGEventSource.keyState(.combinedSessionState,key:CGKeyCode($0)) } ||
             [CGMouseButton.left,.right,.center].contains { CGEventSource.buttonState(.combinedSessionState,button:$0) }
         guard idle.isFinite else { return }
-        // Ignore the click/release used to select the manual menu item itself.
-        // A later real input has a newer timestamp and immediately restores the desk.
-        let lastEvent = t - idle
-        let manualEntry = musicMode == "on" && musicManualActivation > 0
-        let ignoreMenuInput = manualEntry && !held && lastEvent <= musicManualActivation + 0.35
-        if manualEntry && !ignoreMenuInput && t > musicManualActivation + 0.35 {
-            musicManualActivation = -100
-        }
-        let effectiveIdle = ignoreMenuInput ? max(5, idle) : max(0,min(3600,idle))
-        musicIdleReading = effectiveIdle
-        js("cat.musicIdle(\(effectiveIdle),\(held),\(ignoreMenuInput))")
+        musicIdleReading = max(0,min(3600,idle))
+        js("cat.musicIdle(\(musicIdleReading),\(held))")
     }
 }
