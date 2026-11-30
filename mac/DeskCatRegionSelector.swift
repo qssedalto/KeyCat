@@ -138,48 +138,90 @@ private final class DeskCatSelectionView: NSView {
         if event.keyCode == 53 { cancel?() }
     }
 
-    private func stroke(_ path: NSBezierPath) {
-        path.lineWidth = 2
-        NSColor.black.withAlphaComponent(0.85).setStroke()
+    // Align the guides to a backing pixel, not a logical-point boundary.
+    private func pixelCenter(_ value: CGFloat) -> CGFloat {
+        (floor(value * scale) + 0.5) / scale
+    }
+
+    private func drawGuide(_ path: NSBezierPath) {
+        // Fine alternating light/dark dashes, without a thick continuous outline.
+        path.lineWidth = 1 / scale
+        let dash: [CGFloat] = [3, 3]
+        dash.withUnsafeBufferPointer {
+            path.setLineDash($0.baseAddress, count: $0.count, phase: 0)
+        }
+        NSColor.black.withAlphaComponent(0.72).setStroke()
         path.stroke()
-        path.lineWidth = 1
-        let dash: [CGFloat] = [5, 4]
-        dash.withUnsafeBufferPointer { path.setLineDash($0.baseAddress, count: $0.count, phase: 0) }
-        NSColor.white.setStroke()
+        dash.withUnsafeBufferPointer {
+            path.setLineDash($0.baseAddress, count: $0.count, phase: 3)
+        }
+        NSColor.white.withAlphaComponent(0.78).setStroke()
+        path.stroke()
+    }
+
+    private func drawBorder(_ rect: CGRect) {
+        let r = CGRect(x: pixelCenter(rect.minX), y: pixelCenter(rect.minY),
+                       width: max(0, pixelCenter(rect.maxX) - pixelCenter(rect.minX)),
+                       height: max(0, pixelCenter(rect.maxY) - pixelCenter(rect.minY)))
+        let path = NSBezierPath(rect: r)
+        path.lineWidth = 3 / scale
+        NSColor.black.withAlphaComponent(0.70).setStroke()
+        path.stroke()
+        path.lineWidth = 1 / scale
+        NSColor.white.withAlphaComponent(0.95).setStroke()
         path.stroke()
     }
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        let dim = NSBezierPath(rect: bounds)
-        if let selection { dim.appendRect(selection) }
-        dim.windingRule = .evenOdd
-        NSColor.black.withAlphaComponent(0.24).setFill()
-        dim.fill()
 
-        if let selection {
-            stroke(NSBezierPath(rect: selection))
-            let pixels = "\(Int((selection.width * scale).rounded())) × \(Int((selection.height * scale).rounded()))"
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium),
-                .foregroundColor: NSColor.white
-            ]
-            let label = NSAttributedString(string: pixels, attributes: attrs)
-            let size = label.size()
-            let x = min(max(bounds.minX + 5, selection.midX - size.width / 2 - 7), bounds.maxX - size.width - 19)
-            let y = max(bounds.minY + 5, selection.minY - size.height - 12)
-            let box = NSRect(x: x, y: y, width: size.width + 14, height: size.height + 8)
-            NSColor.black.withAlphaComponent(0.82).setFill()
-            NSBezierPath(roundedRect: box, xRadius: 5, yRadius: 5).fill()
-            label.draw(at: NSPoint(x: x + 7, y: y + 4))
+        // Replace the previous frame, including transparent pixels, so guides do not leave trails.
+        if let context = NSGraphicsContext.current?.cgContext {
+            context.saveGState()
+            context.setBlendMode(.copy)
+            // A nearly invisible surface keeps the entire overlay mouse-interactive.
+            context.setFillColor(NSColor.black.withAlphaComponent(0.01).cgColor)
+            context.fill(dirtyRect)
+            context.restoreGState()
         }
+
+        if anchor != nil {
+            // While dragging, the guides disappear. Only the solid outline and dimmed exterior
+            // remain. The standard crosshair cursor marks the moving corner.
+            if let selection {
+                let dim = NSBezierPath(rect: bounds)
+                dim.appendRect(selection)
+                dim.windingRule = .evenOdd
+                NSColor.black.withAlphaComponent(0.24).setFill()
+                dim.fill()
+                drawBorder(selection)
+            }
+            return
+        }
+
+        // Before dragging, keep the desktop at normal brightness and show only hairline guides.
         if let p = pointer {
+            let x = pixelCenter(p.x), y = pixelCenter(p.y)
             let cross = NSBezierPath()
-            cross.move(to: CGPoint(x: bounds.minX, y: p.y))
-            cross.line(to: CGPoint(x: bounds.maxX, y: p.y))
-            cross.move(to: CGPoint(x: p.x, y: bounds.minY))
-            cross.line(to: CGPoint(x: p.x, y: bounds.maxY))
-            stroke(cross)
+            // Leave a small gap around the native crosshair cursor.
+            let gap: CGFloat = 9
+            if x - gap > bounds.minX {
+                cross.move(to: CGPoint(x: bounds.minX, y: y))
+                cross.line(to: CGPoint(x: x - gap, y: y))
+            }
+            if x + gap < bounds.maxX {
+                cross.move(to: CGPoint(x: x + gap, y: y))
+                cross.line(to: CGPoint(x: bounds.maxX, y: y))
+            }
+            if y - gap > bounds.minY {
+                cross.move(to: CGPoint(x: x, y: bounds.minY))
+                cross.line(to: CGPoint(x: x, y: y - gap))
+            }
+            if y + gap < bounds.maxY {
+                cross.move(to: CGPoint(x: x, y: y + gap))
+                cross.line(to: CGPoint(x: x, y: bounds.maxY))
+            }
+            drawGuide(cross)
         }
     }
 }
