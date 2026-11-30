@@ -131,7 +131,7 @@ final class DeskCatCaptureController {
             let key = "capture.successCount"
             app.defaults.set(app.defaults.integer(forKey: key) + 1, forKey: key)
         }
-        if completionSound { NSBeep() }
+        if completionSound { NSSound.beep() }
         app?.systemFeedback("截图已固定", kind: "system")
     }
 
