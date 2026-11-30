@@ -20,24 +20,27 @@ final class DeskCatCaptureController {
     init(app: AppDelegate) { self.app = app }
 
     var shortcutEnabled: Bool {
-        get { app?.defaults.object(forKey: "capture.fnF3.enabled") as? Bool ?? true }
+        get { DeskCatFeatures.enabled(.captureShortcut) && (app?.defaults.object(forKey: "capture.fnF3.enabled") as? Bool ?? true) }
         set { app?.defaults.set(newValue, forKey: "capture.fnF3.enabled") }
     }
 
     var completionSound: Bool {
-        get { app?.defaults.object(forKey: "capture.completionSound") as? Bool ?? true }
+        get { DeskCatFeatures.enabled(.captureSound) && (app?.defaults.object(forKey: "capture.completionSound") as? Bool ?? true) }
         set { app?.defaults.set(newValue, forKey: "capture.completionSound") }
     }
 
     var clickThrough: Bool {
-        get { app?.defaults.bool(forKey: "capture.clickThrough") ?? false }
+        get { DeskCatFeatures.enabled(.cardClickThrough) && (app?.defaults.bool(forKey: "capture.clickThrough") ?? false) }
         set {
             app?.defaults.set(newValue, forKey: "capture.clickThrough")
-            for card in cards.values { card.panel.ignoresMouseEvents = newValue }
+            refreshClickThroughPolicy()
         }
     }
 
+    func refreshClickThroughPolicy() { for card in cards.values { card.panel.ignoresMouseEvents = clickThrough } }
+
     func shortcut() {
+        guard DeskCatFeatures.enabled(.captureCards) else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard shortcutEnabled, !pending, !stopping, now - lastShortcut > 0.65 else { return }
         lastShortcut = now
@@ -58,7 +61,7 @@ final class DeskCatCaptureController {
     }
 
     func capture() {
-        guard !pending, !stopping, let app else { return }
+        guard DeskCatFeatures.enabled(.captureCards), !pending, !stopping, let app else { return }
         guard CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() else {
             app.systemFeedback("请授予屏幕录制权限")
             app.log("DeskCat capture: screen recording permission not granted")
@@ -116,7 +119,7 @@ final class DeskCatCaptureController {
             window.orderFrontRegardless()
         }
         hiddenWindows.removeAll()
-        guard let cropped else { return }
+        guard DeskCatFeatures.enabled(.captureCards), let cropped else { return }
         let bitmap = NSBitmapImageRep(cgImage: cropped)
         guard let data = bitmap.representation(using: .png, properties: [:]),
               let image = NSImage(data: data), image.isValid else {
@@ -269,7 +272,7 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
     }
 
     private func resize(_ factor: CGFloat) {
-        guard expandedFrame == nil, factor.isFinite, factor > 0 else { return }
+        guard DeskCatFeatures.enabled(.cardZoom), expandedFrame == nil, factor.isFinite, factor > 0 else { return }
         let frame = panel.frame
         let area = panel.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? frame
         let w = min(max(panel.minSize.width, frame.width * factor), area.width)
@@ -280,6 +283,7 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
     }
 
     @objc private func copyContent() {
+        guard DeskCatFeatures.enabled(.cardCopy) else { return }
         let pb = NSPasteboard.general
         pb.clearContents()
         if !scrollView.isHidden && hasText { pb.setString(textView.string, forType: .string) }
@@ -288,8 +292,8 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
     }
 
     @objc private func save() {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Screenshots/DeskCat", isDirectory: true)
+        guard DeskCatFeatures.enabled(.cardSave) else { return }
+        let dir = DeskCatFeatures.enabled(.cardCloudSave) ? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Screenshots/DeskCat", isDirectory: true) : FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0].appendingPathComponent("DeskCat/Screenshots", isDirectory: true)
         let stamp = DateFormatter()
         stamp.dateFormat = "yyyy-MM-dd_HH-mm-ss"
         let url = dir.appendingPathComponent("Screenshot-\(stamp.string(from: Date()))-\(id.uuidString.prefix(8)).png")
@@ -302,11 +306,14 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
     }
 
     @objc private func changeOpacity() {
+        guard DeskCatFeatures.enabled(.cardOpacity) else { return }
         opacityIndex = (opacityIndex + 1) % opacities.count
         panel.alphaValue = opacities[opacityIndex]
     }
 
     @objc private func ocr() {
+        guard DeskCatFeatures.enabled(.ocr) else { return }
+        textView.isEditable = DeskCatFeatures.enabled(.ocrEditing)
         if hasText {
             let showingText = !scrollView.isHidden
             scrollView.isHidden = showingText
@@ -354,6 +361,7 @@ final class DeskCatCaptureCard: NSObject, NSWindowDelegate {
     }
 
     @objc private func stash() {
+        guard DeskCatFeatures.enabled(.cardStash) else { return }
         guard expandedFrame == nil else { return }
         let frame = panel.frame
         expandedFrame = frame

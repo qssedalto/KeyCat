@@ -19,7 +19,7 @@ final class DeskCatAppActivityMonitor {
 
     private func startNativeMenuMonitor() {
 
-        guard nativeMenuClickMonitor == nil
+        guard DeskCatFeatures.enabled(.windowActivity), nativeMenuClickMonitor == nil
         else {
             return
         }
@@ -74,7 +74,7 @@ final class DeskCatAppActivityMonitor {
     private func pollRectangleActivity() {
 
         rectangleBridge.poll(
-            enabled: enabled && mayAnnounce
+            enabled: enabled && mayAnnounce && DeskCatFeatures.enabled(.rectangle)
         ) { [weak self] label, running in
 
             guard let self,
@@ -577,7 +577,7 @@ final class DeskCatAppActivityMonitor {
 
     private func fastClosureTick() {
 
-        app?.systemStateMonitor.poll()
+        guard DeskCatFeatures.enabled(.windowActivity) else { return }
         pollRectangleActivity()
 
         checkFocusedLayout()
@@ -609,6 +609,7 @@ final class DeskCatAppActivityMonitor {
     }
 
     private func maintainWindowMonitors() {
+        guard DeskCatFeatures.enabled(.windowActivity) else { resetWindowMonitors(); return }
 
         checkFocusedLayout(force: true)
 
@@ -789,7 +790,7 @@ final class DeskCatAppActivityMonitor {
     private var enabled: Bool {
         guard let app else { return false }
 
-        return app.statusReports &&
+        return DeskCatFeatures.enabled(.appActivity) && app.statusReports &&
                !app.privacy &&
                sessionActive &&
                !sleeping
@@ -883,7 +884,7 @@ final class DeskCatAppActivityMonitor {
             }
         )
 
-        if let finder =
+        if DeskCatFeatures.enabled(.windowActivity), let finder =
             NSRunningApplication.runningApplications(
                 withBundleIdentifier: "com.apple.finder"
             ).first {
@@ -1422,7 +1423,7 @@ final class DeskCatAppActivityMonitor {
 
         // Only inspect the foreground app.
         // Do not scan all installed applications.
-        if idle < idleThreshold {
+        if DeskCatFeatures.enabled(.windowActivity), idle < idleThreshold {
 
             let monitor = windowMonitor(
                 for: running
@@ -1477,7 +1478,7 @@ final class DeskCatAppActivityMonitor {
         count: Int64
     ) {
 
-        guard !IsSecureEventInputEnabled() else {
+        guard DeskCatFeatures.enabled(.appInputStatistics), !IsSecureEventInputEnabled() else {
             return
         }
 

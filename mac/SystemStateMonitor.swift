@@ -295,6 +295,7 @@ final class DeskCatSystemStateMonitor {
         app?.spotlightFeedback(false, closed: confirmed)
     }
     private func triggerSpotlight() {
+        guard DeskCatFeatures.enabled(.spotlight) else { return }
         guard now - spotlightLastTrigger >= 0.15 else { return }
         spotlightLastTrigger = now
         if spotlightRequested || spotlight == true {
@@ -310,6 +311,7 @@ final class DeskCatSystemStateMonitor {
         app?.spotlightFeedback(true)
     }
     private func pollSpotlight() {
+        guard DeskCatFeatures.enabled(.spotlight) else { closeSpotlight(confirmed: false); return }
         guard spotlightRequested || spotlight == true else { return }
         let current = spotlightState()
         if current == true {
@@ -325,7 +327,7 @@ final class DeskCatSystemStateMonitor {
         }
     }
     private func pollUI() {
-        if missionUntil > 0 || mission == true {
+        if DeskCatFeatures.enabled(.missionControl) && (missionUntil > 0 || mission == true) {
             if let current = missionControlState() {
                 if current != (mission ?? false) {
                     say(current ? "进入了调度中心" : "退出了调度中心", "mission")
@@ -362,6 +364,7 @@ final class DeskCatSystemStateMonitor {
         return result
     }
     func desktopClick(at point: CGPoint) {
+        guard DeskCatFeatures.enabled(.showDesktop) else { return }
         if enabled, (spotlightRequested || spotlight == true) {
             if !spotlightRects.isEmpty, !spotlightRects.contains(where: { $0.contains(point) }) {
                 closeSpotlight(confirmed: false)
@@ -392,6 +395,7 @@ final class DeskCatSystemStateMonitor {
         armDesktop()
     }
     private func armDesktop() {
+        guard DeskCatFeatures.enabled(.showDesktop) else { return }
         guard enabled, desktopPending == nil else { return }
         let restoring = !hiddenWindows.isEmpty
         let before = restoring ? hiddenWindows : snapshot.filter { $0.value.visible }
@@ -435,7 +439,7 @@ final class DeskCatSystemStateMonitor {
         if t - lastFocusPoll >= (focusRequestedUntil > 0 ? 0.2 : 1.0) { lastFocusPoll = t; pollFocus() }
         if t - lastUIPoll >= 0.3 { lastUIPoll = t; pollUI() }
         let windowInterval: TimeInterval = desktopPending == nil ? 0.4 : 0.17
-        if t - snapshotAt >= windowInterval, let current = windows() {
+        if DeskCatFeatures.enabled(.showDesktop), t - snapshotAt >= windowInterval, let current = windows() {
             checkDesktop(current); snapshot = current; snapshotAt = t
         }
     }
@@ -469,7 +473,7 @@ final class DeskCatSystemStateMonitor {
         }
     }
     private func publishMusicState() {
-        let playing = enabled && musicStates.values.contains("playing")
+        let playing = enabled && DeskCatFeatures.enabled(.musicPlayback) && musicStates.values.contains("playing")
         guard playing != musicPlaying else { return }
         musicPlaying = playing
         app?.publishMusicPresentation()
@@ -483,7 +487,7 @@ final class DeskCatSystemStateMonitor {
         publishMusicState()
     }
     private func updateMusicState(_ state: String, bundle: String) {
-        guard ["playing", "paused", "stopped"].contains(state) else { return }
+        guard DeskCatFeatures.enabled(.musicPlayback), ["playing", "paused", "stopped"].contains(state) else { return }
         musicRevisions[bundle, default: 0] += 1
         musicStates[bundle] = state
         publishMusicState()
@@ -491,7 +495,7 @@ final class DeskCatSystemStateMonitor {
     // Notifications are the primary source. A low-frequency read-only query is
     // allowed only under the existing, explicit media automation preference.
     func pollMusicPlayback() {
-        guard enabled else {
+        guard enabled, DeskCatFeatures.enabled(.musicPlayback) else {
             if !musicStates.isEmpty || musicPlaying || musicQueryInFlight { clearMusicState() }
             return
         }
@@ -553,6 +557,7 @@ final class DeskCatSystemStateMonitor {
         return true
     }
     private func mediaFeedback() {
+        guard DeskCatFeatures.enabled(.mediaFeedback) || DeskCatFeatures.enabled(.musicPlayback) else { return }
         mediaGeneration += 1
         let generation = mediaGeneration
         mediaRequestedUntil = now + 3.5

@@ -36,7 +36,7 @@ final class DeskCatDictationMonitor {
     var voiceKeyHeld: Bool { heldAt != nil }
 
     func presentationScript() -> String {
-        guard let app, app.statusReports, !app.privacy, active else {
+        guard DeskCatFeatures.enabled(.dictation), let app, app.statusReports, !app.privacy, active else {
             return "cat.dictation(false,null,false,true)"
         }
         return "cat.dictation(true,null,\(siri))"
@@ -49,7 +49,7 @@ final class DeskCatDictationMonitor {
     }
 
     func voiceKeyChanged(source: UInt32, down: Bool) {
-        guard let app, app.statusReports, !app.privacy else { stop(); return }
+        guard DeskCatFeatures.enabled(.dictation), let app, app.statusReports, !app.privacy else { stop(); return }
         if down {
             guard heldAt == nil else { return }
             heldAt = now

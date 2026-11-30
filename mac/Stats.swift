@@ -58,7 +58,7 @@ final class StatsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
 
 
     func queryInputStatistics(_ range: String) {
-        guard let app else { return }
+        guard DeskCatFeatures.enabled(.statisticsQueries), let app else { return }
 
         inputQueryGeneration += 1
         let generation = inputQueryGeneration
@@ -99,6 +99,16 @@ final class StatsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         guard let app, let body = message.body as? [String: Any] else { return }
         if let save = body["save"] as? [String: Any], let name = save["name"] as? String, let base64 = save["base64"] as? String {
             app.saveToPictures(name: name, base64: base64)
+        } else if let request = body["features"] as? [String: Any] {
+            let action = request["action"] as? String ?? "status"
+            if action == "set", let raw = request["id"] as? String,
+               let id = DeskCatFeature(rawValue: raw), let on = request["enabled"] as? Bool {
+                app.setOptionalFeature(id, enabled: on)
+            }
+            if let bytes = try? JSONSerialization.data(withJSONObject: app.optionalFeatureSnapshot()),
+               let json = String(data: bytes, encoding: .utf8) {
+                view?.evaluateJavaScript("window.initOptionalFeatures?.(\(json))", completionHandler: nil)
+            }
         } else if let action = body["archive"] as? [String: Any] {
             app.archiveController.handle(action)
         } else if let range =

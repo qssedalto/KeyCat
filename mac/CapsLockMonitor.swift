@@ -37,7 +37,7 @@ final class DeskCatCapsLockMonitor {
         _ flags: CGEventFlags
     ) -> String {
 
-        guard let app,
+        guard DeskCatFeatures.enabled(.capsLock), let app,
               !app.privacy
         else {
             return "cat.capsLockState(false,false)"
@@ -58,6 +58,7 @@ final class DeskCatCapsLockMonitor {
     }
 
     func sync(_ flags: CGEventFlags) {
+        guard DeskCatFeatures.enabled(.capsLock) else { return }
 
         let locked = flags.contains(.maskAlphaShift)
 
@@ -83,6 +84,7 @@ final class DeskCatCapsLockMonitor {
     }
 
     func hidChanged(down: Bool) {
+        guard DeskCatFeatures.enabled(.capsLock) else { return }
 
         guard let app else { return }
 

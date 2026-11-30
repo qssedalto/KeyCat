@@ -69,14 +69,14 @@ extension AppDelegate {
     }
 
     func systemFeedback(_ message: String, kind: String = "system", value: Int? = nil, detail: String? = nil) {
-        guard statusReports, !privacy, !cats.isEmpty, main.pageReady else { return }
+        guard DeskCatFeatures.allowsFeedback(kind), (kind.hasPrefix("focus") || DeskCatFeatures.enabled(.systemFeedbackOverlay)), statusReports, !privacy, !cats.isEmpty, main.pageReady else { return }
         let payload: [Any] = [message, kind, value.map { $0 as Any } ?? NSNull(), detail.map { $0 as Any } ?? NSNull()]
         guard let data = try? JSONSerialization.data(withJSONObject: payload),
               let json = String(data: data, encoding: .utf8) else { return }
         main.js("cat.systemActivity(...\(json))")
     }
     func spotlightFeedback(_ visible: Bool, closed: Bool = false) {
-        guard !cats.isEmpty, main.pageReady else { return }
+        guard (!visible || (DeskCatFeatures.enabled(.spotlight) && DeskCatFeatures.enabled(.systemFeedbackOverlay))), !cats.isEmpty, main.pageReady else { return }
         main.js("cat.spotlightActivity(\(visible),\(closed))")
     }
     func systemFunctionFeedback(_ code: String) {
@@ -234,6 +234,7 @@ final class DeskCatAdjustmentMonitor {
         if monitorControlEnabled { monitorControl.reset(); monitorControlEnabled = false }
     }
     func request(_ key: String) {
+        guard (["F1", "F2"].contains(key) ? DeskCatFeatures.enabled(.systemBrightness) : DeskCatFeatures.enabled(.systemVolume)) else { return }
         guard let app, app.statusReports, !app.privacy else { return }
         let t = now
         if code == nil || t > deadline || (code != key && !(brightnessAdjustment && (key == "F1" || key == "F2"))) {
@@ -301,10 +302,10 @@ final class DeskCatAdjustmentMonitor {
     func poll() {
         guard let app, app.statusReports, !app.privacy else { reset(); return }
         let t = now
-        monitorControlEnabled = true
+        monitorControlEnabled = DeskCatFeatures.enabled(.monitorControl)
         if code != nil, t > deadline { finishAdjustment() }
-        monitorControl.poll(now: t, active: brightnessAdjustment) { [weak self] changed in
-            self?.reportMonitorControl(changed)
+        if DeskCatFeatures.enabled(.monitorControl) {
+            monitorControl.poll(now: t, active: brightnessAdjustment) { [weak self] changed in self?.reportMonitorControl(changed) }
         }
         guard let key = code else { return }
         guard t - lastPoll >= 0.10, t - requestedAt >= 0.07 else { return }

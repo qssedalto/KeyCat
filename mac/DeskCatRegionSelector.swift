@@ -314,7 +314,7 @@ private final class DeskCatSelectionView: NSView {
                 crosshair.position = point
                 crosshair.isHidden = false
             }
-            if modifiers.contains(.option) { updateMagnifier(at: p, near: raw) }
+            if DeskCatFeatures.enabled(.captureMagnifier) && modifiers.contains(.option) { updateMagnifier(at: p, near: raw) }
             else { hideMagnifier() }
         } else {
             crosshair.isHidden = true
@@ -395,7 +395,7 @@ private final class DeskCatSelectionView: NSView {
         let b = snap(p)
         let a0 = snap(a)
         var dx = b.x - a0.x, dy = b.y - a0.y
-        if modifiers.contains(.shift) {
+        if DeskCatFeatures.enabled(.capturePrecision) && modifiers.contains(.shift) {
             let sx: CGFloat = dx < 0 ? -1 : 1
             let sy: CGFloat = dy < 0 ? -1 : 1
             let full = frozen.pixelBounds
@@ -462,7 +462,7 @@ private final class DeskCatSelectionView: NSView {
             requestSelectionRefresh()
             return
         }
-        let sensitivity: CGFloat = modifiers.contains(.command) ? 0.2 : 1
+        let sensitivity: CGFloat = DeskCatFeatures.enabled(.capturePrecision) && modifiers.contains(.command) ? 0.2 : 1
         move(by: CGPoint(x: (physical.x - previous.x) * px * sensitivity,
                          y: (physical.y - previous.y) * py * sensitivity),
              translateSelection: spaceHeld && anchor != nil)
@@ -515,11 +515,11 @@ private final class DeskCatSelectionView: NSView {
         case 36, 76:
             if anchor == nil, let pointer { anchor = snap(pointer); updateSelection(); requestSelectionRefresh() }
             else { confirm() }
-        case 49: spaceHeld = true
-        case 0, 123: move(by: CGPoint(x: -1, y: 0), translateSelection: spaceHeld)
-        case 2, 124: move(by: CGPoint(x: 1, y: 0), translateSelection: spaceHeld)
-        case 13, 126: move(by: CGPoint(x: 0, y: 1), translateSelection: spaceHeld)
-        case 1, 125: move(by: CGPoint(x: 0, y: -1), translateSelection: spaceHeld)
+        case 49 where DeskCatFeatures.enabled(.capturePrecision): spaceHeld = true
+        case 0, 123: if DeskCatFeatures.enabled(.capturePrecision) { move(by: CGPoint(x: -1, y: 0), translateSelection: spaceHeld) }
+        case 2, 124: if DeskCatFeatures.enabled(.capturePrecision) { move(by: CGPoint(x: 1, y: 0), translateSelection: spaceHeld) }
+        case 13, 126: if DeskCatFeatures.enabled(.capturePrecision) { move(by: CGPoint(x: 0, y: 1), translateSelection: spaceHeld) }
+        case 1, 125: if DeskCatFeatures.enabled(.capturePrecision) { move(by: CGPoint(x: 0, y: -1), translateSelection: spaceHeld) }
         default: break
         }
     }
@@ -530,11 +530,13 @@ private final class DeskCatSelectionView: NSView {
     }
 
     override func scrollWheel(with event: NSEvent) {
+        guard DeskCatFeatures.enabled(.captureZoom) else { return }
         let delta = event.scrollingDeltaY
         let speed: CGFloat = event.hasPreciseScrollingDeltas ? 0.025 : 0.17
         changeZoom(by: CGFloat(exp(Double(max(-30, min(30, delta)) * speed))))
     }
     override func magnify(with event: NSEvent) {
+        guard DeskCatFeatures.enabled(.captureZoom) else { return }
         changeZoom(by: max(0.2, 1 + event.magnification))
     }
 

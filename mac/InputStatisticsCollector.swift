@@ -281,6 +281,7 @@ final class DeskCatInputCollector {
         count: Int64 = 1
     ) {
 
+        guard DeskCatFeatures.allowsMetric(category, source: source) else { return }
         store.record(
             category,
             name,
@@ -593,10 +594,8 @@ extension AppDelegate {
         _ code: Int, event: CGEvent
     ) {
         guard statusReports, !privacy else { return }
-        appActivityMonitor.noteQuitRequest(
-            code: code,
-            event: event
-        )
+        if DeskCatFeatures.enabled(.appActivity) { appActivityMonitor.noteQuitRequest(code: code, event: event) }
+        guard DeskCatFeatures.enabled(.keyboardStatistics) else { return }
 
         inputCollector.keyDown(
             code,
@@ -607,11 +606,13 @@ extension AppDelegate {
 
     func statisticsModifier(_ code: Int) {
         guard statusReports, !privacy else { return }
+        guard DeskCatFeatures.enabled(.keyboardStatistics) else { return }
         inputCollector.modifier(code)
     }
 
     func statisticsSpecial(_ name: String) {
         guard statusReports, !privacy else { return }
+        guard DeskCatFeatures.enabled(.keyboardStatistics) else { return }
         inputCollector.special(name)
     }
 
@@ -623,7 +624,7 @@ extension AppDelegate {
     func statisticsContacts(_ count: Int) {
         guard statusReports else { return }
 
-        if privacy {
+        if privacy || !DeskCatFeatures.enabled(.trackpadStatistics) || !DeskCatFeatures.enabled(.trackpad) {
             inputCollector.resetSessions()
             return
         }

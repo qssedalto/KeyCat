@@ -46,7 +46,7 @@ final class DeskCatImageOrganizer {
     private var support: URL { home.appendingPathComponent("Library/Application Support/DeskCat/ImageOrganizer", isDirectory: true) }
     private var marker: URL { support.appendingPathComponent("legacy-migrated") }
     private func folder(_ r: Rule) -> URL { root.appendingPathComponent(r.folder, isDirectory: true) }
-    private func enabled(_ r: Rule) -> Bool { defaults.bool(forKey: "imageOrganizer." + r.id) }
+    private func enabled(_ r: Rule) -> Bool { DeskCatFeatures.enabled(r.id == "screenshots" ? .screenshotOrganizer : .cameraOrganizer) && defaults.bool(forKey: "imageOrganizer." + r.id) }
     var screenshotsEnabled: Bool { enabled(Self.rules[0]) }
     var cameraEnabled: Bool { enabled(Self.rules[1]) }
     func toggleScreenshots() { toggle(Self.rules[0]) }
@@ -92,6 +92,7 @@ final class DeskCatImageOrganizer {
 
     // Called from the existing DeskCat menu on the main thread.
     func organizeNow() {
+        guard DeskCatFeatures.enabled(.imageOrganizeNow) else { return }
         guard !manualRunning else { return }
         guard screenshotsEnabled || cameraEnabled else {
             manualStatus = "请先启用至少一个整理目录"
@@ -301,7 +302,7 @@ final class DeskCatImageOrganizer {
             if values.isUbiquitousItem == true && values.ubiquitousItemDownloadingStatus != .current {
                 waiting += 1
                 cloudPaths.insert(url.path)
-                if due {
+                if due && DeskCatFeatures.enabled(.cloudImageDownloads) {
                     if let error = values.ubiquitousItemDownloadingError {
                         downloadFailed += 1
                         report(r.id + ".download", error)

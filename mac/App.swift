@@ -148,7 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         set {
             if newValue != privacy {
                 flushPhysicalMotion(force: true)
-                physicalMotion.setRecording(statusReports && !newValue)
+                physicalMotion.setRecording(statusReports && !newValue && DeskCatFeatures.enabled(.pointerDistance))
             }
             defaults.set(newValue, forKey: "privacy")
         }
@@ -217,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         if statusReports {
             systemStateMonitor.start()
-            appActivityMonitor.start()
+            if DeskCatFeatures.enabled(.appActivity) { appActivityMonitor.start() }
         }
         startKeyboardTap()
         let check = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
@@ -274,7 +274,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // The main cat keeps the memory; hand it over before anything else happens.
         if cat.isMain { cat.js("cat.memory(\(memoryJSON))") }
         pushOptions(to: cat)
-        cat.js("cat.musicPlaying(\(musicPresentationPlaying),\(musicMode == "on"))")
+        cat.js("cat.musicPlaying(\(musicPresentationPlaying),\(musicMode == "on" && DeskCatFeatures.enabled(.musicPose)))")
         cat.js("cat.musicTempo(\(musicEffectiveBPM),false)")
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
@@ -362,9 +362,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
+        systemStateMonitor.poll()
         systemStateMonitor.pollMusicPlayback()
         pollMusicPresentation()
-        physicalMotion.setRecording(statusReports && !privacy)
+        physicalMotion.setRecording(statusReports && !privacy && DeskCatFeatures.enabled(.pointerDistance))
         flushPhysicalMotion()
         let physicalCalls = physicalMotion.animationCalls()
         let delta = pendingDelta
@@ -444,7 +445,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard ["gif", "png"].contains((safe as NSString).pathExtension.lowercased()), !safe.hasPrefix("."),
               let data = Data(base64Encoded: base64) else { return }
         let dir: URL
-        if (safe as NSString).pathExtension.lowercased() == "gif" {
+        if (safe as NSString).pathExtension.lowercased() == "gif", DeskCatFeatures.enabled(.gifCloudOutput) {
             dir = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/DeskCat", isDirectory: true)
         } else {
@@ -657,7 +658,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shift = flags.contains(.maskShift)
         let caps = flags.contains(.maskAlphaShift)
 
-        let chinese = DeskCatCharacterMode.isChinese()
+        let chinese = DeskCatFeatures.enabled(.characterPresentation) && DeskCatCharacterMode.isChinese()
 
         let shortcut =
             flags.contains(.maskCommand) ||
@@ -957,7 +958,7 @@ extension AppDelegate {
             return
         }
 
-        let presentation = functionKeyPresentation(code, fnOverride: fnOverride)
+        let presentation = DeskCatFeatures.enabled(.keyboardAdvanced) ? functionKeyPresentation(code, fnOverride: fnOverride) : "null"
         let systemKey = presentation != "null" && (code == "ScreenLock" || (code.hasPrefix("F") && Int(code.dropFirst()) != nil))
         if systemKey, ["F1", "F2", "F10", "F11", "F12"].contains(code) {
             adjustmentMonitor.request(code)
@@ -1268,6 +1269,7 @@ extension AppDelegate {
 extension AppDelegate {
     func showMouseInput(_ kind: String, _ label: String) {
         statisticsPopup(kind)
+        guard kind.hasPrefix("Pad") ? DeskCatFeatures.enabled(.trackpad) : DeskCatFeatures.enabled(.mouseAdvanced) else { return }
         selectPointer(kind.hasPrefix("Pad") ? "trackpad" : "mouse")
         let now = ProcessInfo.processInfo.systemUptime
 
@@ -1324,7 +1326,7 @@ extension AppDelegate {
         flags: CGEventFlags,
         pid: Int32
     ) {
-        guard [8, 9, 25, 36, 120].contains(keyCode)
+        guard DeskCatFeatures.enabled(.mouseAdvanced), [8, 9, 25, 36, 120].contains(keyCode)
         else { return }
 
         let modifiers = flags.intersection([
@@ -1436,6 +1438,7 @@ extension AppDelegate {
 // Magic Trackpad + MX Master 3S device routing.
 extension AppDelegate {
     func selectPointer(_ source: String) {
+        guard source != "trackpad" || DeskCatFeatures.enabled(.trackpad) else { return }
         guard source != pointerDevice else { return }
         pointerDevice = source
         js("cat.pointerDevice('\(source)')")
@@ -1659,7 +1662,7 @@ extension AppDelegate {
     }
 
     func handlePadGesture(_ event: NSEvent) {
-        guard rawPadLibrary == nil else { return }
+        guard DeskCatFeatures.enabled(.trackpad), rawPadLibrary == nil else { return }
         selectPointer("trackpad")
 
         switch event.type {
@@ -1743,7 +1746,7 @@ private func recordPointerHID(
             if service != 0 {
                 app.physicalMotion.mouse(device: service, report: IOHIDElementGetReportID(element),
                     stamp: IOHIDValueGetTimeStamp(value), axis: usage, value: Double(integerValue),
-                    recording: app.statusReports && !app.privacy)
+                    recording: app.statusReports && !app.privacy && DeskCatFeatures.enabled(.pointerDistance))
             }
         }
         guard integerValue != 0 else { return }
@@ -1924,8 +1927,9 @@ extension AppDelegate {
     }
 
     func handleRawTrackpad(_ points: [Int32: CGPoint], timestamp: Double, frame: Int32) {
+        guard DeskCatFeatures.enabled(.trackpad) else { return }
         physicalMotion.trackpad(points, timestamp: timestamp, frame: frame,
-                                 recording: statusReports && !privacy)
+                                 recording: statusReports && !privacy && DeskCatFeatures.enabled(.pointerDistance))
         statisticsContacts(points.count)
         let t = ProcessInfo.processInfo.systemUptime
         let count = points.count
@@ -2405,8 +2409,8 @@ extension AppDelegate {
         }
     }
     var musicPresentationPlaying: Bool {
-        guard !privacy, musicMode != "off" else { return false }
-        return systemStateMonitor.musicPlaying ||
+        guard DeskCatFeatures.enabled(.musicPose), !privacy, musicMode != "off" else { return false }
+        return (DeskCatFeatures.enabled(.musicPlayback) && systemStateMonitor.musicPlaying) ||
             (musicAudioEnabled && musicBeatMonitor.hasRecentSound)
     }
     var musicEffectiveBPM: Double {
@@ -2416,21 +2420,21 @@ extension AppDelegate {
     func publishMusicPresentation() {
         let playing = musicPresentationPlaying
         lastMusicPresentation = playing
-        js("cat.musicPlaying(\(playing),\(musicMode == "on"))")
+        js("cat.musicPlaying(\(playing),\(musicMode == "on" && DeskCatFeatures.enabled(.musicPose)))")
         publishMusicTempo(resetPhase: false)
     }
     func publishMusicTempo(resetPhase: Bool) {
         js("cat.musicTempo(\(musicEffectiveBPM),\(resetPhase))")
     }
     func setMusicAudio(_ enabled: Bool) {
-        musicAudioEnabled = enabled && !privacy && musicMode != "off"
+        musicAudioEnabled = enabled && DeskCatFeatures.enabled(.musicAudio) && !privacy && musicMode != "off"
         if musicAudioEnabled {
             musicBeatMonitor.onUpdate = { [weak self] bpm, _, beat, _ in
                 guard let self, self.musicAudioEnabled, !self.privacy else { return }
                 let playing = self.musicPresentationPlaying
                 if playing != self.lastMusicPresentation {
                     self.lastMusicPresentation = playing
-                    self.js("cat.musicPlaying(\(playing),\(self.musicMode == "on"))")
+                    self.js("cat.musicPlaying(\(playing),\(self.musicMode == "on" && DeskCatFeatures.enabled(.musicPose)))")
                 }
                 if self.musicUseAudioTempo {
                     self.publishMusicTempo(resetPhase: beat && bpm > 0)
@@ -2443,6 +2447,7 @@ extension AppDelegate {
         publishMusicPresentation()
     }
     func showMusicTapPanel() {
+        guard DeskCatFeatures.enabled(.musicManualTempo) else { return }
         if musicMode == "off" { musicMode = "on" }
         musicUseAudioTempo = false
         musicTaps.removeAll()
@@ -2462,6 +2467,7 @@ extension AppDelegate {
         sender.title = "点拍 · \(musicManualBPM) BPM"
     }
     func showCustomMusicBPM() {
+        guard DeskCatFeatures.enabled(.musicManualTempo) else { return }
         let alert = NSAlert()
         alert.messageText = "设置手动 BPM"
         alert.informativeText = "输入 40–220 之间的整数。手动节奏不会关闭系统声音检测。"
@@ -2479,6 +2485,7 @@ extension AppDelegate {
         }
     }
     func tapMusicTempo() {
+        guard DeskCatFeatures.enabled(.musicManualTempo) else { return }
         // Tempo selection is independent of sound presence monitoring.
         musicUseAudioTempo = false
         let t = ProcessInfo.processInfo.systemUptime
@@ -2493,11 +2500,11 @@ extension AppDelegate {
         publishMusicTempo(resetPhase: true)
     }
     func pollMusicPresentation() {
-        if privacy && musicAudioEnabled { setMusicAudio(false) }
+        if (privacy || !DeskCatFeatures.enabled(.musicAudio)) && musicAudioEnabled { setMusicAudio(false) }
         let playing = musicPresentationPlaying
         if playing != lastMusicPresentation {
             lastMusicPresentation = playing
-            js("cat.musicPlaying(\(playing),\(musicMode == "on"))")
+            js("cat.musicPlaying(\(playing),\(musicMode == "on" && DeskCatFeatures.enabled(.musicPose)))")
         }
         guard playing, musicMode == "auto" else { return }
         let t = ProcessInfo.processInfo.systemUptime

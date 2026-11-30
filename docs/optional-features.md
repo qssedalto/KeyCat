@@ -1,0 +1,82 @@
+# Optional feature policy API
+
+The Swift enum `DeskCatFeature` defines 69 persistent policy switches. Existing behavior is the default (all policy gates allow the feature). Existing opt-in settings, privacy and macOS permissions remain mandatory. No new UI is included.
+
+- Native: `app.setOptionalFeature(.capture, enabled: false)` on the main actor; `app.optionalFeatureSnapshot()` returns id, configured, allowed, dependency. Allowed describes policy, not permission or runtime health.
+- Future local stats WebKit bridge: send `{features:{action:"status"}}` or `{features:{action:"set",id:"capture",enabled:false}}` over the existing message channel. Optional callback `window.initOptionalFeatures(snapshot)`.
+- Parent gates preserve child settings, and disabling never deletes statistics or existing unsaved cards.
+- Focus/DND, achievements and installation/maintenance are deliberately excluded. Shared input hooks remain installed for basic animation; policy gates suppress specific extension outputs rather than replacing the original input stack. Disabling statistics stops new metric writes, not access to old data; queries have a separate gate.
+- OCR jobs, clipboard/database transactions and backup writes already in flight may complete safely. System permissions are never granted by this API. Screenshot capture and its card output form one workflow.
+- The original menu and HTML are unchanged. Existing opt-in controls may still show their stored preferences even when a parent policy gate disallows the operation; a future management UI should display both states.
+- Internal consistency checks, collision protection, archive integrity, file format preservation and backup merge semantics are not optional safety switches. No Windows or controller branch changes.
+
+## IDs
+- `keyboardAdvanced`
+- `capsLock`
+- `characterPresentation`
+- `mouseAdvanced`
+- `trackpad`
+- `pointerDistance` (requires `inputStatistics`)
+- `inputStatistics`
+- `keyboardStatistics` (requires `inputStatistics`)
+- `characterStatistics` (requires `keyboardStatistics`)
+- `shortcutStatistics` (requires `keyboardStatistics`)
+- `repeatStatistics` (requires `keyboardStatistics`)
+- `mouseStatistics` (requires `inputStatistics`)
+- `trackpadStatistics` (requires `inputStatistics`)
+- `clipboardStatistics` (requires `inputStatistics`)
+- `catInteractionStatistics` (requires `inputStatistics`)
+- `dailyRewards`
+- `statisticsQueries`
+- `appActivity`
+- `appInputStatistics` (requires `appActivity`)
+- `windowActivity` (requires `appActivity`)
+- `rectangle` (requires `windowActivity`)
+- `systemVolume`
+- `systemBrightness`
+- `monitorControl` (requires `systemBrightness`)
+- `spotlight`
+- `missionControl`
+- `showDesktop`
+- `screenLock`
+- `dictation`
+- `mediaFeedback`
+- `systemFeedbackOverlay`
+- `musicPlayback`
+- `musicPose`
+- `musicAudio` (requires `musicPose`)
+- `musicManualTempo` (requires `musicPose`)
+- `clipboardHistory`
+- `clipboardText` (requires `clipboardHistory`)
+- `clipboardFiles` (requires `clipboardHistory`)
+- `clipboardImages` (requires `clipboardHistory`)
+- `clipboardMirror` (requires `clipboardHistory`)
+- `clipboardOperations` (requires `clipboardHistory`)
+- `capture`
+- `captureShortcut` (requires `capture`)
+- `captureSound` (requires `capture`)
+- `captureZoom` (requires `capture`)
+- `captureMagnifier` (requires `capture`)
+- `capturePrecision` (requires `capture`)
+- `captureCards` (requires `capture`)
+- `cardZoom` (requires `captureCards`)
+- `cardOpacity` (requires `captureCards`)
+- `cardStash` (requires `captureCards`)
+- `cardCopy` (requires `captureCards`)
+- `cardSave` (requires `captureCards`)
+- `cardCloudSave` (requires `cardSave`)
+- `cardClickThrough` (requires `captureCards`)
+- `ocr` (requires `captureCards`)
+- `ocrEditing` (requires `ocr`)
+- `screenshotOrganizer`
+- `cameraOrganizer`
+- `cloudImageDownloads`
+- `imageOrganizeNow`
+- `backup`
+- `autoBackup` (requires `backup`)
+- `restoreBackup`
+- `databaseTools`
+- `csvExport` (requires `databaseTools`)
+- `databaseIntegrity` (requires `databaseTools`)
+- `databaseReveal` (requires `databaseTools`)
+- `gifCloudOutput`

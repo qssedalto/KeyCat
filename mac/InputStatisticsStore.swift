@@ -206,7 +206,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
         timeMS: Int64? = nil,
         count: Int64 = 1
     ) {
-        guard count > 0, count <= 1000000 else { return }
+        guard DeskCatFeatures.allowsMetric(category, source: source), count > 0, count <= 1000000 else { return }
         let observed = timeMS ?? Int64(Date().timeIntervalSince1970 * 1000)
         guard observed >= 0 else { return }
         let bucket = Bucket(
@@ -946,6 +946,7 @@ extension DeskCatStatisticsStore {
         return sqlite3_step(stmt) == SQLITE_DONE
     }
     func saveDailyRewards(memory: [String: Any]) {
+        guard DeskCatFeatures.enabled(.dailyRewards) else { return }
         guard let days = memory["days"] as? [String: Any] else { return }
         // Decode the JSON into plain values before crossing onto the SQLite queue.
         var snapshot: [String: Int64] = [:]
@@ -973,6 +974,7 @@ extension DeskCatStatisticsStore {
         }
     }
     func queryDailyRewards(completion: @escaping (String) -> Void) {
+        guard DeskCatFeatures.enabled(.dailyRewards) else { DispatchQueue.main.async { completion("null") }; return }
         queue.async { [self] in
             guard openDatabase() else {
                 DispatchQueue.main.async { completion("null") }
