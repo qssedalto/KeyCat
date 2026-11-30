@@ -159,7 +159,7 @@ final class Updater {
     private func set(_ new: State) {
         state = new
         if case .ready(let version) = new {
-            app?.statusItem?.button?.toolTip = "KeyCat：v\(version) 已下载，退出时自动更新，也可从菜单重启更新"
+            app?.statusItem?.button?.toolTip = "DeskPaw：v\(version) 已下载，退出时自动更新，也可从菜单重启更新"
         }
     }
 }

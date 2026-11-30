@@ -29,7 +29,7 @@ final class StatsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelegate 
         view.setValue(false, forKey: "drawsBackground")
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable],
                               backing: .buffered, defer: false)
-        window.title = "KeyCat 统计中心"
+        window.title = "DeskPaw 统计中心"
         window.minSize = NSSize(width: 440, height: 480)
         window.contentView = view
         window.isReleasedWhenClosed = false

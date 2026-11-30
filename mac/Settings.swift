@@ -26,7 +26,7 @@ final class SettingsWindow: NSObject, WKScriptMessageHandler, WKNavigationDelega
         view.setValue(false, forKey: "drawsBackground")
         let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable],
                               backing: .buffered, defer: false)
-        window.title = "KeyCat 调节"
+        window.title = "DeskPaw 调节"
         window.contentView = view
         window.isReleasedWhenClosed = false
         window.center()

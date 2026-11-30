@@ -65,6 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     lazy var clipboardHUD = CatClipboardHUD(app: self)
     lazy var feedbackOverlay = KeyCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
+    lazy var screenshots = DeskPawCaptureController(app: self)
 
     var scale: CGFloat {
         get { CGFloat(defaults.object(forKey: "catScale") as? Double ?? 0.9) }
@@ -220,6 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        screenshots.stop()
         feedbackOverlay.reset()
 
         adjustmentMonitor.reset()
@@ -585,10 +587,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func explainPermission() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "KeyCat 需要「输入监控」权限才能跟着你敲键盘"
-        alert.informativeText = "请在「系统设置 › 隐私与安全性 › 输入监控」里打开 KeyCat。"
-            + "如果列表里已有 KeyCat 但打开后仍没反应，先用「−」删掉它，再重新打开 KeyCat 授权。"
-            + "KeyCat 只用按键位置驱动动画，不记录你输入的内容。"
+        alert.messageText = "DeskPaw 需要「输入监控」权限才能跟着你敲键盘"
+        alert.informativeText = "请在「系统设置 › 隐私与安全性 › 输入监控」里打开 DeskPaw。"
+            + "如果列表里已有 DeskPaw 但打开后仍没反应，先用「−」删掉它，再重新打开 DeskPaw 授权。"
+            + "DeskPaw 只用按键位置驱动动画，不记录你输入的内容。"
         alert.addButton(withTitle: "打开系统设置")
         alert.addButton(withTitle: "稍后")
         if alert.runModal() == .alertFirstButtonReturn { openPrivacy() }
@@ -912,6 +914,11 @@ extension AppDelegate {
     }
 
     func pulseSpecial(_ code: String, fnOverride: Bool? = nil) {
+        // CG and HID may both report F3; the capture controller coalesces them.
+        // Do not use maskSecondaryFn alone: ordinary function keys can carry it.
+        if code == "F3", heldModifiers.contains(63) || CGEventSource.keyState(.combinedSessionState, key: 63) {
+            screenshots.shortcut()
+        }
 
         if code == "CapsLock" &&
            capsLockMonitor.suppressFallback {

@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>KeyCat 黑猫</string>
+	<string>DeskPaw</string>
 	<key>CFBundleExecutable</key>
 	<string>KeyCat</string>
 	<key>CFBundleIconFile</key>
@@ -11,7 +11,7 @@
 	<key>CFBundleIdentifier</key>
 	<string>com.local.keycat</string>
 	<key>CFBundleName</key>
-	<string>KeyCat</string>
+	<string>DeskPaw</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
@@ -23,7 +23,7 @@
 	<key>LSUIElement</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
-	<string>KeyCat 仅在您启用媒体状态检测后读取正在运行的播放器的播放或暂停状态。</string>
+	<string>DeskPaw 仅在您启用媒体状态检测后读取正在运行的播放器的播放或暂停状态。</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>

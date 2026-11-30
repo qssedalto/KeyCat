@@ -8,7 +8,7 @@ rm -rf "$APP" build/arch
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/web" build/arch
 for arch in arm64 x86_64; do
     xcrun swiftc -O -swift-version 5 -target "$arch-apple-macosx13.0" \
-        -framework Cocoa -framework WebKit -framework IOKit -framework CoreAudio -framework Carbon -lsqlite3 -o "build/arch/KeyCat-$arch" mac/*.swift
+        -framework Cocoa -framework WebKit -framework IOKit -framework CoreAudio -framework Carbon -framework Vision -lsqlite3 -o "build/arch/KeyCat-$arch" mac/*.swift
 done
 lipo -create build/arch/KeyCat-arm64 build/arch/KeyCat-x86_64 -output "$APP/Contents/MacOS/KeyCat"
 cp mac/Info.plist "$APP/Contents/Info.plist"

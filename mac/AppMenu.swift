@@ -60,6 +60,15 @@ extension AppDelegate {
         menu.addItem(toggle(pomodoro ? "结束番茄钟" : "开始番茄钟", pomodoro) { $0.pomodoro.toggle() })
         menu.addItem(item("今日小结…") { $0.stats.show() })
         menu.addItem(item("拍一张动图（3 秒）") { $0.main.js("cat.record(3)") })
+        menu.addItem(group("截图与悬浮卡片", [
+            item("区域截图（Fn + F3）") { $0.screenshots.capture() },
+            toggle("启用 Fn + F3", screenshots.shortcutEnabled) { $0.screenshots.shortcutEnabled.toggle() },
+            item("显示全部截图卡片") { $0.screenshots.showAll() },
+            item("隐藏全部截图卡片") { $0.screenshots.hideAll() },
+            toggle("卡片鼠标穿透", screenshots.clickThrough) { $0.screenshots.clickThrough.toggle() },
+            item("关闭全部截图卡片") { $0.screenshots.closeAll() },
+            item("屏幕录制权限…") { $0.screenshots.openPermissionSettings() },
+        ]))
         menu.addItem(.separator())
         menu.addItem(group("外观", lookItems()))
         menu.addItem(group("桌面", [
@@ -92,7 +101,7 @@ extension AppDelegate {
             menu.addItem(updateItem())
             menu.addItem(.separator())
         }
-        menu.addItem(item("退出 KeyCat") { _ in NSApp.terminate(nil) })
+        menu.addItem(item("退出 DeskPaw") { _ in NSApp.terminate(nil) })
     }
 
     /// The cat itself: coat and size first, then the details.
