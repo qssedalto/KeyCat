@@ -696,6 +696,7 @@ private let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap = app.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown:
+            if keyCode == 53 { app.screenshots.cancelSelection() }
             app.statisticsKeyDown(keyCode, event: event)
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { app.handleCGKeyDown(keyCode, flags: event.flags)
             app.handleLogiShortcut(

@@ -8,6 +8,7 @@ final class DeskCatCaptureController {
     private weak var app: AppDelegate?
     private var cards: [UUID: DeskCatCaptureCard] = [:]
     private var task: Process?
+    private var selector: DeskCatRegionSelector?
     private var temporaryDirectory: URL?
     private var hiddenWindows: [NSWindow] = []
     private var pending = false
@@ -19,6 +20,11 @@ final class DeskCatCaptureController {
     var shortcutEnabled: Bool {
         get { app?.defaults.object(forKey: "capture.fnF3.enabled") as? Bool ?? true }
         set { app?.defaults.set(newValue, forKey: "capture.fnF3.enabled") }
+    }
+
+    var completionSound: Bool {
+        get { app?.defaults.object(forKey: "capture.completionSound") as? Bool ?? true }
+        set { app?.defaults.set(newValue, forKey: "capture.completionSound") }
     }
 
     var clickThrough: Bool {
@@ -74,28 +80,50 @@ final class DeskCatCaptureController {
             .filter { $0.isVisible }
         app.feedbackOverlay.reset()
         for window in hiddenWindows { window.orderOut(nil) }
-        // Wait for WindowServer to remove our panels before opening the selector.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+        // Draw our own selector rather than asking the system to enter interactive mode.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
             guard let self, !self.stopping, self.pending else { return }
-            let process = Process()
-            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
-            // -i enables interactive selection; -s forces region selection (no window/full-screen mode).
-            process.arguments = ["-i", "-s", "-x", "-t", "png", output.path]
-            process.standardOutput = FileHandle.nullDevice
-            process.standardError = FileHandle.nullDevice
-            process.terminationHandler = { [weak self] finished in
-                let status = finished.terminationStatus
-                DispatchQueue.main.async {
-                    self?.finish(output: output, status: status)
+            let selector = DeskCatRegionSelector { [weak self] region in
+                guard let self, !self.stopping, self.pending else { return }
+                self.selector = nil
+                guard let region else {
+                    self.finish(output: output, status: -1)
+                    return
+                }
+                // The overlay must be absent from the captured pixels.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    self?.captureRegion(region, output: output)
                 }
             }
-            self.task = process
-            do { try process.run() }
-            catch {
-                self.app?.log("DeskCat screenshot launch: \(error.localizedDescription)")
-                self.finish(output: output, status: -1)
-                self.app?.systemFeedback("无法启动截图")
-            }
+            self.selector = selector
+            selector.start()
+        }
+    }
+
+    func cancelSelection() {
+        selector?.cancel()
+    }
+
+    private func captureRegion(_ region: CGRect, output: URL) {
+        guard !stopping, pending else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        let r = region.integral
+        let rect = "\(Int(r.minX)),\(Int(r.minY)),\(Int(r.width)),\(Int(r.height))"
+        // Capture only the selected rectangle; mute the built-in shutter sound.
+        process.arguments = ["-x", "-t", "png", "-R" + rect, output.path]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] finished in
+            let status = finished.terminationStatus
+            DispatchQueue.main.async { self?.finish(output: output, status: status) }
+        }
+        task = process
+        do { try process.run() }
+        catch {
+            app?.log("DeskCat screenshot launch: \(error.localizedDescription)")
+            finish(output: output, status: -1)
+            app?.systemFeedback("无法启动截图")
         }
     }
 
@@ -124,6 +152,7 @@ final class DeskCatCaptureController {
             let key = "capture.successCount"
             app.defaults.set(app.defaults.integer(forKey: key) + 1, forKey: key)
         }
+        if completionSound { NSBeep() }
         app?.systemFeedback("截图已固定", kind: "system")
     }
 
@@ -134,6 +163,8 @@ final class DeskCatCaptureController {
 
     func stop() {
         stopping = true
+        selector?.cancel()
+        selector = nil
         if let task, task.isRunning { task.terminate() }
         task = nil
         cleanupTemporary()
