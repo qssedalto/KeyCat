@@ -144,7 +144,7 @@ function renderBackup(state) {
   group.append(archiveButton(state.folder ? '更改文件夹' : '选择文件夹', 'chooseFolder', {}, state.busy), archiveButton('立即备份', 'backupNow', {}, state.busy || !state.folder));
   dest.append(group, archiveToggle('每小时自动备份（应用运行期间）', state.automatic, 'autoBackup', {}, state.busy || !state.folder));
   dest.append(el('div', state.lastBackup ? '上次快照：' + new Date(state.lastBackup * 1000).toLocaleString() : '尚未创建成功快照', 'hint'));
-  dest.append(el('p', '每台安装使用独立 UUID 子目录。只备份统计与小猫记忆，不备份剪贴板历史。选择 iCloud 云盘时由 macOS 负责上传；KeyCat 不直接连接云服务。', 'archive-note'));
+  dest.append(el('p', '每台安装使用独立 UUID 子目录。只备份统计与小猫记忆，不备份剪贴板历史。选择 iCloud 云盘时由 macOS 负责上传；DeskCat 不直接连接云服务。', 'archive-note'));
   root.append(dest);
   const tools = card('数据库管理');
   const buttons = el('div', undefined, 'archive-actions');

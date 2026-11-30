@@ -1,7 +1,7 @@
 import Foundation
 import SQLite3
 
-final class KeyCatStatisticsStore: @unchecked Sendable {
+final class DeskCatStatisticsStore: @unchecked Sendable {
 
     private struct Bucket: Hashable {
         let time: Int64
@@ -12,7 +12,7 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
 
     private let url: URL
     private let queue = DispatchQueue(
-        label: "keycat.statistics.sqlite",
+        label: "deskcat.statistics.sqlite",
         qos: .utility
     )
 
@@ -653,7 +653,7 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
             guard !closed else { return }
 
             if !flush() {
-                NSLog("[KeyCat Statistics] Final flush failed")
+                NSLog("[DeskCat Statistics] Final flush failed")
             }
 
             closed = true
@@ -668,15 +668,15 @@ final class KeyCatStatisticsStore: @unchecked Sendable {
 
 
 // P1: snapshot, export and non-destructive restore. Same serial queue as writes.
-private enum KeyCatArchiveFailure: LocalizedError {
+private enum DeskCatArchiveFailure: LocalizedError {
     case message(String)
     var errorDescription: String? {
         switch self { case .message(let text): return text }
     }
 }
 
-extension KeyCatStatisticsStore {
-    private func archiveError(_ text: String) -> KeyCatArchiveFailure { .message(text) }
+extension DeskCatStatisticsStore {
+    private func archiveError(_ text: String) -> DeskCatArchiveFailure { .message(text) }
 
     func archiveIntegrity(completion: @escaping @MainActor (Result<String, Error>) -> Void) {
         queue.async { [self] in
@@ -698,7 +698,7 @@ extension KeyCatStatisticsStore {
                     throw archiveError("CSV 查询失败")
                 }
                 defer { sqlite3_finalize(statement) }
-                let temp = target.deletingLastPathComponent().appendingPathComponent(".KeyCatCSV-\(UUID().uuidString).tmp")
+                let temp = target.deletingLastPathComponent().appendingPathComponent(".DeskCatCSV-\(UUID().uuidString).tmp")
                 defer { try? FileManager.default.removeItem(at: temp) }
                 guard FileManager.default.createFile(atPath: temp.path, contents: nil) else { throw archiveError("无法创建 CSV") }
                 let out = try FileHandle(forWritingTo: temp)
@@ -737,7 +737,7 @@ extension KeyCatStatisticsStore {
             let result = Result<String, Error> {
                 guard flush(), let db else { throw archiveError("存在未提交数据，取消备份") }
                 let fm = FileManager.default
-                let local = fm.temporaryDirectory.appendingPathComponent("KeyCatBackup-\(UUID().uuidString).sqlite")
+                let local = fm.temporaryDirectory.appendingPathComponent("DeskCatBackup-\(UUID().uuidString).sqlite")
                 defer { try? fm.removeItem(at: local) }
                 var vacuum: OpaquePointer?
                 guard sqlite3_prepare_v2(db, "VACUUM main INTO ?", -1, &vacuum, nil) == SQLITE_OK, let vacuum else {
@@ -772,7 +772,7 @@ extension KeyCatStatisticsStore {
                 defer { if access { scope.stopAccessingSecurityScopedResource() } }
                 let folder = target.deletingLastPathComponent()
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-                let stage = folder.appendingPathComponent(".KeyCatBackup-\(UUID().uuidString).tmp")
+                let stage = folder.appendingPathComponent(".DeskCatBackup-\(UUID().uuidString).tmp")
                 defer { try? fm.removeItem(at: stage) }
                 try fm.copyItem(at: local, to: stage)
                 if fm.fileExists(atPath: target.path) {
@@ -797,7 +797,7 @@ extension KeyCatStatisticsStore {
                       let size = attrs.fileSize, size > 0, size <= 250 * 1024 * 1024 else {
                     throw archiveError("仅支持不超过 250 MB 的常规快照文件")
                 }
-                let temp = FileManager.default.temporaryDirectory.appendingPathComponent("KeyCatRestore-\(UUID().uuidString).sqlite")
+                let temp = FileManager.default.temporaryDirectory.appendingPathComponent("DeskCatRestore-\(UUID().uuidString).sqlite")
                 defer { try? FileManager.default.removeItem(at: temp) }
                 try FileManager.default.copyItem(at: source, to: temp)
                 var src: OpaquePointer?
@@ -815,8 +815,8 @@ extension KeyCatStatisticsStore {
                 }
                 let version = try scalar("PRAGMA user_version")
                 guard ["1", "2", "3"].contains(version ?? ""), try scalar("PRAGMA quick_check(1)") == "ok" else { throw archiveError("不兼容或损坏的备份") }
-                // Require a KeyCat-created archive, and validate memory before modifying live data.
-                guard let memory = try scalar("SELECT value FROM metadata WHERE key='memory_json'"), memory.utf8.count <= 8 * 1024 * 1024 else { throw archiveError("不是 KeyCat 备份文件") }
+                // Require a DeskCat-created archive, and validate memory before modifying live data.
+                guard let memory = try scalar("SELECT value FROM metadata WHERE key='memory_json'"), memory.utf8.count <= 8 * 1024 * 1024 else { throw archiveError("不是 DeskCat 备份文件") }
                 var restoredMemory: String? = nil
                 if memory != "null" {
                     guard let bytes = memory.data(using: .utf8),
@@ -927,7 +927,7 @@ extension KeyCatStatisticsStore {
 
 // The original cat memory is the source of truth for reward counts.
 // Never use shortcut/mouse/repeat statistics to reconstruct fish.
-extension KeyCatStatisticsStore {
+extension DeskCatStatisticsStore {
     private static var dailyRewardSQL: String {
         """
         INSERT INTO cat_daily_rewards(day,key_count,observed_ms) VALUES(?,?,?)

@@ -20,7 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var eventTap: CFMachPort?
     var keyboardAllowed = true
     var pendingDelta = CGPoint.zero
-    lazy var physicalMotion = KeyCatPhysicalMotion(defaults: defaults)
+    lazy var physicalMotion = DeskCatPhysicalMotion(defaults: defaults)
     var pointerDevice = "mouse"
     var pointerMouseAt: TimeInterval = -100
     var pointerPadAt: TimeInterval = -100
@@ -48,23 +48,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let defaults = UserDefaults.standard
     lazy var settings = SettingsWindow(app: self)
     lazy var stats = StatsWindow(app: self)
-    lazy var archiveController = KeyCatArchiveController(app: self)
-    lazy var inputStatistics = KeyCatStatisticsStore(
-        url: supportFile("KeyCatStatistics.sqlite")
+    lazy var archiveController = DeskCatArchiveController(app: self)
+    lazy var inputStatistics = DeskCatStatisticsStore(
+        url: supportFile("DeskCatStatistics.sqlite")
     )
     lazy var appActivityMonitor =
-        KeyCatAppActivityMonitor(app: self)
+        DeskCatAppActivityMonitor(app: self)
 
-    lazy var inputCollector = KeyCatInputCollector(
+    lazy var inputCollector = DeskCatInputCollector(
         store: inputStatistics
     )
-    lazy var capsLockMonitor = KeyCatCapsLockMonitor(app: self)
-    lazy var dictationMonitor = KeyCatDictationMonitor(app: self)
-    lazy var systemStateMonitor = KeyCatSystemStateMonitor(app: self)
-    lazy var adjustmentMonitor = KeyCatAdjustmentMonitor(app: self)
+    lazy var capsLockMonitor = DeskCatCapsLockMonitor(app: self)
+    lazy var dictationMonitor = DeskCatDictationMonitor(app: self)
+    lazy var systemStateMonitor = DeskCatSystemStateMonitor(app: self)
+    lazy var adjustmentMonitor = DeskCatAdjustmentMonitor(app: self)
     lazy var clipboardHUD = CatClipboardHUD(app: self)
-    lazy var feedbackOverlay = KeyCatFeedbackOverlay(app: self)
+    lazy var feedbackOverlay = DeskCatFeedbackOverlay(app: self)
     lazy var updater = Updater(app: self)
+    lazy var screenshots = DeskCatCaptureController(app: self)
     private let nintendoController = NintendoControllerManager()
     private let nintendoOJD = NintendoOJDSession()
     private let nintendoRouter = NintendoInputRouter()
@@ -201,7 +202,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let connected = nintendoConnected
         DispatchQueue.global(qos:.userInitiated).async { [weak self] in
             let result = NintendoSwitch2Transport.inspect() +
-                "\n检查开始时 KeyCat 有效输入：\(connected ? "有" : "无")"
+                "\n检查开始时 DeskCat 有效输入：\(connected ? "有" : "无")"
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.nintendoDiagnosticBusy = false
@@ -227,7 +228,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func sendNintendoPose() {
-        js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: {kind:'pose',value:'\(nintendoPosePreference)'}}))")
+        js("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: {kind:'pose',value:'\(nintendoPosePreference)'}}))")
     }
 
     private func pollNintendoGameMode(force: Bool = false) {
@@ -245,7 +246,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             })
         guard force || game != nintendoGaming else { return }
         nintendoGaming = game
-        js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: {kind:'gameMode',active:\(game)}}))")
+        js("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: {kind:'gameMode',active:\(game)}}))")
     }
 
     var scale: CGFloat {
@@ -362,6 +363,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        DeskCatLegacy.migratePreferences()
         NSApp.setActivationPolicy(.accessory)
         cats = [CatPanel(app: self, index: 0)]
         applyScale(scale, keepOrigin: false)
@@ -418,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.recordNintendoButton(name)
         }
         nintendoController.onDiagnostic = { message in
-            NSLog("KeyCat Nintendo: %@", message)
+            NSLog("DeskCat Nintendo: %@", message)
         }
         nintendoOJD.onEvent = { [weak self] event in
             guard let self, self.nintendoInputSource == "ojd" else { return }
@@ -432,7 +434,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let self, self.nintendoInputSource == "ojd" else { return }
             self.nintendoResult = message
             self.settings.refreshController()
-            NSLog("KeyCat OJD: %@", message)
+            NSLog("DeskCat OJD: %@", message)
         }
         nintendoOJD.onEnd = { [weak self] in self?.settings.refreshController() }
     }
@@ -444,7 +446,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func handleNintendoEvent(_ event: [String: Any]) {
             guard let data = try? JSONSerialization.data(withJSONObject: event),
                   let json = String(data: data, encoding: .utf8) else { return }
-            self.js("window.dispatchEvent(new CustomEvent('keycat-controller', {detail: \(json)}))")
+            self.js("window.dispatchEvent(new CustomEvent('deskcat-controller', {detail: \(json)}))")
             if let kind = event["kind"] as? String {
                 if kind == "connected" || kind == "disconnected" {
                     let connected = kind == "connected"
@@ -455,7 +457,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                             self.nintendoPhysicalButtons.removeAll(); self.nintendoGameKeyboard.releaseAll()
                         }
                         self.settings.refreshPhysicalButtons()
-                        NSLog("KeyCat Nintendo: %@", kind)
+                        NSLog("DeskCat Nintendo: %@", kind)
                         self.pollNintendoGameMode(force: true)
                     }
                 } else if kind == "snapshot", let buttons = event["buttons"] as? [String] {
@@ -478,6 +480,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         nintendoOJD.stop()
         nintendoGameKeyboard.releaseAll()
         nintendoController.stop()
+        screenshots.stop()
         feedbackOverlay.reset()
 
         adjustmentMonitor.reset()
@@ -552,12 +555,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// ~/Library/Application Support/KeyCat/<name>, creating the folder if needed.
+    /// ~/Library/Application Support/DeskCat/<name>, creating the folder if needed.
     func supportFile(_ name: String) -> URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("KeyCat")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent(name)
+        return DeskCatLegacy.supportFile(name)
     }
 
     /// Appends to log.txt in the support folder (lifecycle only, never input).
@@ -689,7 +689,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Saves a picture the page made into ~/Pictures/KeyCat and shows it in Finder.
+    /// Saves a picture the page made into ~/Pictures/DeskCat and shows it in Finder.
     func saveToPictures(name: String, base64: String) {
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         guard ["gif", "png"].contains((safe as NSString).pathExtension.lowercased()), !safe.hasPrefix("."),
@@ -697,10 +697,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dir: URL
         if (safe as NSString).pathExtension.lowercased() == "gif" {
             dir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/KeyCat", isDirectory: true)
+                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/DeskCat", isDirectory: true)
         } else {
             dir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
-                .appendingPathComponent("KeyCat", isDirectory: true)
+                .appendingPathComponent("DeskCat", isDirectory: true)
         }
         do {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -857,10 +857,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func explainPermission() {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
-        alert.messageText = "KeyCat 需要「输入监控」权限才能跟着你敲键盘"
-        alert.informativeText = "请在「系统设置 › 隐私与安全性 › 输入监控」里打开 KeyCat。"
-            + "如果列表里已有 KeyCat 但打开后仍没反应，先用「−」删掉它，再重新打开 KeyCat 授权。"
-            + "KeyCat 只用按键位置驱动动画，不记录你输入的内容。"
+        alert.messageText = "DeskCat 需要「输入监控」权限才能跟着你敲键盘"
+        alert.informativeText = "请在「系统设置 › 隐私与安全性 › 输入监控」里打开 DeskCat。"
+            + "如果列表里已有 DeskCat 但打开后仍没反应，先用「−」删掉它，再重新打开 DeskCat 授权。"
+            + "DeskCat 只用按键位置驱动动画，不记录你输入的内容。"
         alert.addButton(withTitle: "打开系统设置")
         alert.addButton(withTitle: "稍后")
         if alert.runModal() == .alertFirstButtonReturn { openPrivacy() }
@@ -870,7 +870,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem?.button?.title = keyboardAllowed ? "🐈‍⬛" : "🐈‍⬛⚠️"
     }
 
-    /// Troubleshooting line in ~/Library/Application Support/KeyCat/status.txt:
+    /// Troubleshooting line in ~/Library/Application Support/DeskCat/status.txt:
     /// keyboard permission and how many animation frames the page drew in the last second.
     func reportStatus() {
         main.js("cat.state.ticks = 0; 1")
@@ -907,7 +907,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let shift = flags.contains(.maskShift)
         let caps = flags.contains(.maskAlphaShift)
 
-        let chinese = KeyCatCharacterMode.isChinese()
+        let chinese = DeskCatCharacterMode.isChinese()
 
         let shortcut =
             flags.contains(.maskCommand) ||
@@ -970,6 +970,7 @@ private let keyTapCallback: CGEventTapCallBack = { _, type, event, refcon in
         case .tapDisabledByTimeout, .tapDisabledByUserInput:
             if let tap = app.eventTap { CGEvent.tapEnable(tap: tap, enable: true) }
         case .keyDown:
+            if keyCode == 53 { app.screenshots.cancelSelection() }
             app.statisticsKeyDown(keyCode, event: event)
             if event.getIntegerValueField(.keyboardEventAutorepeat) == 0 { app.handleCGKeyDown(keyCode, flags: event.flags)
             app.handleLogiShortcut(
@@ -1144,7 +1145,7 @@ extension AppDelegate {
              "Usage": Int($0 & 0xFFFF)]
         }
 
-        if ProcessInfo.processInfo.environment["KEYCAT_SPECIAL_DEBUG"] != "1" {
+        if ProcessInfo.processInfo.environment["DESKCAT_SPECIAL_DEBUG"] != "1" {
             IOHIDManagerSetInputValueMatchingMultiple(
                 manager, elements as CFArray
             )
@@ -1168,15 +1169,15 @@ extension AppDelegate {
                 manager, CFRunLoopGetMain(),
                 CFRunLoopMode.commonModes.rawValue
             )
-            NSLog("KeyCat special HID failed: %d", result)
+            NSLog("DeskCat special HID failed: %d", result)
             return
         }
 
         specialHID = manager
-        NSLog("KeyCat special HID enabled")
+        NSLog("DeskCat special HID enabled")
         specialDiagnostic("HID enabled")
 
-        if ProcessInfo.processInfo.environment["KEYCAT_SPECIAL_DEBUG"] == "1" {
+        if ProcessInfo.processInfo.environment["DESKCAT_SPECIAL_DEBUG"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
                 [weak self] in
                 specialDiagnostic("Testing F8 animation and SF Symbol")
@@ -1186,6 +1187,10 @@ extension AppDelegate {
     }
 
     func pulseSpecial(_ code: String, fnOverride: Bool? = nil) {
+        // Both HID and CG callbacks can report the same physical F3.
+        if code == "F3", heldModifiers.contains(63) || CGEventSource.keyState(.combinedSessionState, key: 63) {
+            screenshots.shortcut()
+        }
 
         if code == "CapsLock" &&
            capsLockMonitor.suppressFallback {
@@ -1400,11 +1405,11 @@ extension AppDelegate {
 
 private func specialDiagnostic(_ message: String) {
     guard ProcessInfo.processInfo.environment[
-        "KEYCAT_SPECIAL_DEBUG"
+        "DESKCAT_SPECIAL_DEBUG"
     ] == "1" else { return }
 
     FileHandle.standardError.write(
-        Data(("[KeyCat Debug] " + message + "\n").utf8)
+        Data(("[DeskCat Debug] " + message + "\n").utf8)
     )
 }
 
@@ -1619,7 +1624,7 @@ extension AppDelegate {
 
     func startMouseHIDProbe() {
         guard ProcessInfo.processInfo.environment[
-            "KEYCAT_SPECIAL_DEBUG"
+            "DESKCAT_SPECIAL_DEBUG"
         ] == "1", mouseHIDProbe == nil else { return }
 
         let manager = IOHIDManagerCreate(
@@ -2104,7 +2109,7 @@ extension AppDelegate {
         guard rawPadLibrary == nil else { return }
 
         guard ProcessInfo.processInfo.environment[
-            "KEYCAT_DISABLE_RAW_PAD"
+            "DESKCAT_DISABLE_RAW_PAD"
         ] != "1" else { return }
 
         let path = "/System/Library/PrivateFrameworks/" +
@@ -2385,9 +2390,9 @@ final class CatClipboardHUD {
 
     private func diagnostic(_ message: String) {
         if ProcessInfo.processInfo.environment[
-            "KEYCAT_SPECIAL_DEBUG"
+            "DESKCAT_SPECIAL_DEBUG"
         ] == "1" {
-            NSLog("%@", "[KeyCat HUD] \(message)")
+            NSLog("%@", "[DeskCat HUD] \(message)")
         }
     }
 
@@ -2412,7 +2417,7 @@ final class CatClipboardHUD {
         diagnostic("HUD clipboard observer v3 ready")
 
         if ProcessInfo.processInfo.environment[
-            "KEYCAT_HUD_TEST"
+            "DESKCAT_HUD_TEST"
         ] == "1" {
             DispatchQueue.main.asyncAfter(
                 deadline: .now() + 2

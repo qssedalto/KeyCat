@@ -402,17 +402,17 @@ function drawCard() {
   });
   g.fillStyle = '#e6dfcd'; g.fillRect(30, 452, W - 60, 1);
   g.fillStyle = '#8a8274'; g.font = font(400, 12);
-  g.fillText(`和 KeyCat 认识第 ${s.together} 天 · ${s.level}`, 20, 504);
+  g.fillText(`和 DeskCat 认识第 ${s.together} 天 · ${s.level}`, 20, 504);
   return c;
 }
 
 document.getElementById('save').addEventListener('click', () => {
   if (!data && !inputData) return;
   const url = drawExpandedCard().toDataURL('image/png');
-  const d = new Date(), name = `KeyCat-小结-${dayKey(d)}.png`;
+  const d = new Date(), name = `DeskCat-小结-${dayKey(d)}.png`;
   if (window.webkit?.messageHandlers?.stats) {
     send({ save: { name, base64: url.split(',')[1] } });
-    document.getElementById('saved').textContent = '已保存到「图片/KeyCat」文件夹';
+    document.getElementById('saved').textContent = '已保存到「图片/DeskCat」文件夹';
   } else {
     const a = document.createElement('a'); a.href = url; a.download = name; a.click();
   }

@@ -2,12 +2,12 @@ import Cocoa
 import CoreGraphics
 
 @MainActor
-final class KeyCatRectangleActivityBridge {
+final class DeskCatRectangleActivityBridge {
 
     private let directory =
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent(
-                "Library/Application Support/KeyCat/RectangleBridge",
+                "Library/Application Support/DeskCat/RectangleBridge",
                 isDirectory: true
             )
 
@@ -107,12 +107,12 @@ final class KeyCatRectangleActivityBridge {
     private func debug(_ message: String) {
 
         guard ProcessInfo.processInfo.environment[
-            "KEYCAT_ACTIVITY_DEBUG"
+            "DESKCAT_ACTIVITY_DEBUG"
         ] == "1" else {
             return
         }
 
-        NSLog("KeyCat Rectangle: %@", message)
+        NSLog("DeskCat Rectangle: %@", message)
     }
 
     private func fileSize(
@@ -193,7 +193,7 @@ final class KeyCatRectangleActivityBridge {
 
         seen.removeAll()
 
-        // Never replay historical activity when KeyCat starts
+        // Never replay historical activity when DeskCat starts
         // or when Rectangle changes its trace file.
 
         offset = candidate.flatMap {

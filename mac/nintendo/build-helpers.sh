@@ -1,7 +1,7 @@
 #!/bin/zsh
 set -euo pipefail
 root="${0:A:h}"
-if (( $# != 1 )); then print -u2 'Usage: build-helpers.sh /path/to/KeyCat.app/Contents/MacOS'; exit 2; fi
+if (( $# != 1 )); then print -u2 'Usage: build-helpers.sh /path/to/DeskCat.app/Contents/MacOS'; exit 2; fi
 out="$1"
 mkdir -p "$out"
 # Run before signing the containing .app, not after signing an installed app.

@@ -4,7 +4,7 @@ import CoreGraphics
 
 // Read-only, in-process system state monitoring. No screen recording or input injection.
 @MainActor
-final class KeyCatSystemStateMonitor {
+final class DeskCatSystemStateMonitor {
     private weak var app: AppDelegate?
     private var lastPoll: TimeInterval = -100
     private var lastFocusPoll: TimeInterval = -100
@@ -63,8 +63,8 @@ final class KeyCatSystemStateMonitor {
         app?.systemFeedback(text, kind: kind)
     }
     private func debug(_ text: String) {
-        if ProcessInfo.processInfo.environment["KEYCAT_ACTIVITY_DEBUG"] == "1" {
-            NSLog("KeyCat system: %@", text)
+        if ProcessInfo.processInfo.environment["DESKCAT_ACTIVITY_DEBUG"] == "1" {
+            NSLog("DeskCat system: %@", text)
         }
     }
     func start() {

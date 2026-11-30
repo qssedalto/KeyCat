@@ -263,7 +263,7 @@
     }
   }
 
-  function mousing(t) { return !window.KeyCatNintendo?.showController && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
+  function mousing(t) { return !window.DeskCatNintendo?.showController && opts.role !== 'keys' && (S.mouseDown || (S.pointerDevice === 'trackpad' && S.rawPadActive) || t - S.lastMouse < 1.4); }
   // Lying over the keys to make you take a break: your keys still go in under it, its paws stay put.
   function blocking() { return !!S.nag; }
   // 敲键盘 (see `update`) holds down one key at a time; whatever ends the play lets it back up,
@@ -318,7 +318,7 @@
     if (opts.role === 'mouse') { if (down) wake(t); return; }
     const k = keyboard.resolve(code);
     if (!k) return;
-    if (window.KeyCatNintendo?.showController) {
+    if (window.DeskCatNintendo?.showController) {
       // Real keys are still counted above and by the native statistics collector.
       // Never leave a hidden key in a visually pressed state.
       k.down = false;
@@ -521,7 +521,7 @@
     }
 
     // A paste request can occur even if the previous
-    // copy was not observed by KeyCat.
+    // copy was not observed by DeskCat.
     if (!S.clip) {
       clipboardCopy('other');
 
@@ -813,7 +813,7 @@
   }
 
   function popup(k, t, side, label = k.label, symbol = null, code = null) {
-    if (window.KeyCatNintendo?.showController) return;
+    if (window.DeskCatNintendo?.showController) return;
 
     if (
       k.code === 'CapsLock' &&
@@ -1440,7 +1440,7 @@
   // A strike is scripted (it has to land on time); every other paw move goes through the paw's
   // spring so it eases out, carries momentum from the strike, and settles with a small bob.
   function updatePaw(name, paw, t, dt) {
-    if (window.KeyCatNintendo?.showController && K.nintendoProp) {
+    if (window.DeskCatNintendo?.showController && K.nintendoProp) {
       paw.spring.hz = K.nintendoProp.pawTarget(paw.side, tmp);
       paw.spring.damping = 0.94;
       paw.pos.copy(paw.spring.step(tmp, dt));
@@ -1449,7 +1449,7 @@
       paw.limp = 0;
       paw.elbow.k = 0;
       paw.aim.k += (1 - paw.aim.k) * approach(12, dt);
-      const gripping = window.KeyCatNintendo.state.pose === 'grip';
+      const gripping = window.DeskCatNintendo.state.pose === 'grip';
       const active = K.nintendoProp.pawIsActive(paw.side);
       // The idle wrist hangs naturally by the chest; only active paws point at the controls.
       // Match the top of the paw to the tilted faceplate on reach, and
@@ -1543,7 +1543,7 @@
   // MARK: Scenes
 
   function startScene(kind, t, extra = {}) {
-    if (kind === 'nudge' && window.KeyCatNintendo?.showController) return;
+    if (kind === 'nudge' && window.DeskCatNintendo?.showController) return;
     const dur = { push: 7.2, stretch: 2.4, nudge: 2.6, swat: 1 }[kind];
     S.scene = { kind, t0: t, dur, ...extra };
     if (kind === 'push') planPush(S.scene, t, freshPush());
@@ -1701,7 +1701,7 @@
   // The cat presses a key by itself, or pats the space bar with its tail, then looks at you: are
   // you going to pay it some attention?
   function updateNudge(sc, t) {
-    if (window.KeyCatNintendo?.showController) return;
+    if (window.DeskCatNintendo?.showController) return;
     const age = t - sc.t0;
     if (!sc.pressed && age > 0.2) {
       sc.pressed = true;
@@ -1733,7 +1733,7 @@
 
   let controllerWasShown = false;
   function update(t, dt) {
-    const controllerShown = !!window.KeyCatNintendo?.showController;
+    const controllerShown = !!window.DeskCatNintendo?.showController;
     if (controllerShown !== controllerWasShown) {
       controllerWasShown = controllerShown;
       keyboard.group.visible = !controllerShown && opts.role !== 'mouse';
@@ -2347,7 +2347,7 @@
     }
     for (const arm of cat.arms) {
       const p = arm.s < 0 ? paws.L : paws.R;
-      const precision = controllerShown && window.KeyCatNintendo.state.pose === 'float' ? 1 : 0;
+      const precision = controllerShown && window.DeskCatNintendo.state.pose === 'float' ? 1 : 0;
       p.controllerPrecision = mix(p.controllerPrecision || 0, precision, approach(12,dt));
       const reaching = precision && K.nintendoProp.pawIsActive(p.side) ? 1 : 0;
       p.controllerReach = mix(p.controllerReach || 0,reaching,approach(16,dt));
@@ -2486,7 +2486,7 @@
       S.rec = null;
       setTimeout(() => {
         const bytes = K.gif.encode(r.frames, r.w, r.h, Math.round(100 / REC_FPS));
-        saveFile(`KeyCat-${stamp()}.gif`, bytes, 'image/gif');
+        saveFile(`DeskCat-${stamp()}.gif`, bytes, 'image/gif');
         say('咔嚓！', 1.6);
       }, 0);
     }
@@ -2497,7 +2497,7 @@
     return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
   };
 
-  // Hands a file to the app to save (it goes in Pictures/KeyCat); in a plain browser, downloads it.
+  // Hands a file to the app to save (it goes in Pictures/DeskCat); in a plain browser, downloads it.
   function saveFile(name, bytes, type) {
     if (window.webkit?.messageHandlers?.cat) {
       let bin = '';
@@ -2518,7 +2518,7 @@
     if (frozen !== null) return;
     const t = now();
     const dt = Math.min(0.1, t - last);
-    const busy = !!window.KeyCatNintendo?.showController || controllerWasShown || t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
+    const busy = !!window.DeskCatNintendo?.showController || controllerWasShown || t < S.busyUntil || S.rec || !!(bubble || systemBubble || clipboardFeedback);
     // When nothing is happening, draw ~20 fps: enough for breathing and eye tracking.
     if (!busy && ++frame % 3 !== 0) return;
     last = t;
@@ -2558,7 +2558,7 @@
   let stableScrollKind = null;
 
   function showMousePopup(kind, label, symbol) {
-    if (window.KeyCatNintendo?.showController) return;
+    if (window.DeskCatNintendo?.showController) return;
     const isScroll =
       /^(?:Pad)?Scroll(?:Up|Down|Left|Right)$/.test(kind);
 
@@ -2708,7 +2708,7 @@
   function renderCapsLockState() {
 
     const wanted =
-      !window.KeyCatNintendo?.showController &&
+      !window.DeskCatNintendo?.showController &&
       !opts.privacy &&
       opts.role !== 'mouse' &&
       (
@@ -2852,7 +2852,7 @@
       S.pointerDevice = source === 'trackpad' ? 'trackpad' : 'mouse';
     },
     mousePopup(kind, label, symbol = null) {
-      if (window.KeyCatNintendo?.showController) return;
+      if (window.DeskCatNintendo?.showController) return;
       showMousePopup(kind, label, symbol);
     },
     key(code, down, symbol = null, systemFunction = false) { key(code, down, symbol, systemFunction); },
@@ -2963,8 +2963,8 @@
         for (const g of TUNING_SCHEMA) for (const it of g.items) TUNING[it.key] = it.key in o.tune ? o.tune[it.key] : it.def;
       }
       cat.setLook(Object.fromEntries(Object.entries(o).filter(([k]) => k in cat.look)));
-      keyboard.group.visible = !window.KeyCatNintendo?.showController && opts.role !== 'mouse';
-      mouseProp.setVisible(!window.KeyCatNintendo?.showController && opts.role !== 'keys');
+      keyboard.group.visible = !window.DeskCatNintendo?.showController && opts.role !== 'mouse';
+      mouseProp.setVisible(!window.DeskCatNintendo?.showController && opts.role !== 'keys');
       life.setPersist(opts.persist);
       if (opts.pomodoro && !wasPomo) S.pomo = { phase: 'focus', until: Date.now() + TUNING.pomoFocus * 60e3 };
       if (!opts.pomodoro) S.pomo = null;

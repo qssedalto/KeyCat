@@ -181,7 +181,7 @@
   oval(group,0,.059,-.224,.008,.004,.008,K.flat('#a3bda0'));
   const left=new Set(['L','ZL','GL','L3','Up','Down','Left','Right','-','Capture']);
   const pawPulse=[0,0], axes=[0,0,0,0], pawPress=[0,0];
-  const scheduler=window.KeyCatNintendo.createPawScheduler();
+  const scheduler=window.DeskCatNintendo.createPawScheduler();
   let plans=[], wasVisible=false;
   const contact = new THREE.Vector3(), neighbor = new THREE.Vector3(), center = new THREE.Vector3();
   const topNormal=new THREE.Vector3(0,1,0);
@@ -190,7 +190,7 @@
     group,
     update(dt,visible) {
       group.visible=visible;
-      const api=window.KeyCatNintendo,s=api.state;
+      const api=window.DeskCatNintendo,s=api.state;
       if(!visible) {
         if(wasVisible) scheduler.reset();
         wasVisible=false;plans=[];pulses.clear();pawPulse.fill(0);axes.fill(0);pawPress.fill(0);
@@ -261,7 +261,7 @@
     // Return a world-space paw center and a responsive spring speed.
     pawTarget(side,out) {
       const i=side>0?0:1,plan=plans[i];
-      if(window.KeyCatNintendo.state.pose==='grip') {
+      if(window.DeskCatNintendo.state.pose==='grip') {
         this.grip(side,out);
         return 6;
       }

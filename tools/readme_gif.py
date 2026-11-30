@@ -1,4 +1,4 @@
-# Films the README animation -> docs/screenshots/keycat.gif. Drives the dev scene in headless
+# Films the README animation -> docs/screenshots/deskcat.gif. Drives the dev scene in headless
 # Google Chrome with the clock frozen, so every run gives the same frames.
 # Needs tools/serve.py running. Usage: uv run --with playwright --with pillow python tools/readme_gif.py
 import io
@@ -9,7 +9,7 @@ from PIL import Image
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-OUT = os.path.join(ROOT, "docs", "screenshots", "keycat.gif")
+OUT = os.path.join(ROOT, "docs", "screenshots", "deskcat.gif")
 FPS = 15
 W, H = 360, 368  # the app window at scale 1 (web/core.js CROP)
 SIZE = (300, 307)  # GIF size

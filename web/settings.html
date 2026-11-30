@@ -64,7 +64,7 @@
   <div class="row">
     <div class="head"><label for="inputPreference">手柄输入来源</label><select id="inputPreference"><option value="auto">自动选择（推荐）</option><option value="native">原生 USB / HID</option><option value="ojd">OJD 只读观察</option></select></div>
     <div class="hint" id="inputSourceStatus"></div>
-    <div class="hint">OJD 运行时由它负责游戏输入及震动，KeyCat 仅观察实体按键。原生模式须确认 OJD 已停止，不创建额外虚拟手柄，不更改 Steam 设置。</div>
+    <div class="hint">OJD 运行时由它负责游戏输入及震动，DeskCat 仅观察实体按键。原生模式须确认 OJD 已停止，不创建额外虚拟手柄，不更改 Steam 设置。</div>
   </div>
   <div class="row">
     <div class="head"><span>21 键物理输入检测</span><span id="physicalStatus" class="hint">未连接</span></div>
@@ -119,7 +119,7 @@ window.initControllerSettings = state => {
   document.getElementById('keyboardSwapAB').checked=state.keyboardSwapAB;
   document.getElementById('keyboardSwapXY').checked=state.keyboardSwapXY;
   document.getElementById('keyboardFaceLayout').textContent=(state.keyboardSwapAB?'A 跳跃 Z，B 绑定 A':'B 跳跃 Z，A 绑定 A')+'；'+(state.keyboardSwapXY?'X 攻击 X，Y 琴 D':'Y 攻击 X，X 琴 D')+'。';
-  document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 KeyCat。';
+  document.getElementById('keyboardStatus').textContent=state.keyboardPermission?'键盘输出已授权':'未授权键盘输出；在系统设置的辅助功能中允许 DeskCat。';
   for (const id of ['steamDirect','reconnectController','switch2TransportCheck']) document.getElementById(id).disabled=state.busy || (id==='steamDirect' && !native);
 };
 document.getElementById('steamDirect').addEventListener('click',()=>send({controller:{steamDirect:true}}));

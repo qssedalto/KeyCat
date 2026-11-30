@@ -67,7 +67,7 @@ guard let cli=["/usr/local/bin/ojd","/opt/homebrew/bin/ojd",
                "/Applications/OpenJoystickDriver.app/Contents/MacOS/ojd"].first(where:{FileManager.default.isExecutableFile(atPath:$0)}) else {
     if !probing { status("未找到已安装的 OJD CLI。") }; exit(10)
 }
-signal(SIGPIPE,SIG_IGN) // confined to this disposable helper, never KeyCat itself
+signal(SIGPIPE,SIG_IGN) // confined to this disposable helper, never DeskCat itself
 func command(_ args:[String], executable:String) throws -> (Int32,String) {
     let p=Process(), out=Pipe()
     p.executableURL=URL(fileURLWithPath:executable);p.arguments=args
@@ -118,7 +118,7 @@ final class Observer {
         t.schedule(deadline:.now(),repeating:.milliseconds(250))
         t.setEventHandler{[weak self] in
             guard let self else{return}
-            if getppid() != self.parent {self.finish("KeyCat 已退出。",code:0)}
+            if getppid() != self.parent {self.finish("DeskCat 已退出。",code:0)}
             if !self.connected && ProcessInfo.processInfo.systemUptime-self.began>10 {
                 self.finish("等待 OJD 输入报告，将自动重试。",code:5)
             }

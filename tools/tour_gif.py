@@ -1,4 +1,4 @@
-# Films the full tour -> docs/screenshots/keycat-tour.gif: every feature one after another, each
+# Films the full tour -> docs/screenshots/deskcat-tour.gif: every feature one after another, each
 # in a different coat, with its name in a label at the top. Drives the dev scene in headless
 # Google Chrome with the clock frozen, so every run gives the same frames.
 # Needs tools/serve.py running. Usage: uv run --with playwright --with pillow python tools/tour_gif.py
@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageFont
 from playwright.sync_api import sync_playwright
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
-OUT = os.path.join(ROOT, "docs", "screenshots", "keycat-tour.gif")
+OUT = os.path.join(ROOT, "docs", "screenshots", "deskcat-tour.gif")
 FPS = 15
 W, H = 360, 368  # the app window at scale 1 (web/core.js CROP)
 SIZE = (300, 307)  # GIF size

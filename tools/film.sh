@@ -1,5 +1,5 @@
 #!/bin/sh
-# Films KeyCat motion frame by frame in built-in browser tab $1 with the dev clock frozen,
+# Films DeskCat motion frame by frame in built-in browser tab $1 with the dev clock frozen,
 # and lays each sequence out as a strip in snaps/film_<name>.jpg (one frame per 0.1 s).
 # Needs tools/serve.py running.
 set -eu

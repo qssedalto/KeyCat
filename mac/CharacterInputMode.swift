@@ -1,7 +1,7 @@
 import Foundation
 import Carbon
 
-enum KeyCatCharacterMode {
+enum DeskCatCharacterMode {
 
     static let chinesePunctuation: [String: String] = [
         "`": "·",

@@ -24,15 +24,12 @@ private struct CatClip: Sendable {
 // Independent, local-only history. No content goes to statistics or backups.
 private final class CatClipboardLibrary: @unchecked Sendable {
     private let url: URL
-    private let queue = DispatchQueue(label: "keycat.clipboard.history", qos: .utility)
+    private let queue = DispatchQueue(label: "deskcat.clipboard.history", qos: .utility)
     private let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
     init(url: URL) { self.url = url }
 
     private var originalsRoot: URL {
-        URL(
-            fileURLWithPath: "/Volumes/Macintosh SSD/项目/Backup.localized/KeyCat/KeyCat Backups/A43AD783-E8DC-425E-B7AD-BB528B145860/ClipboardOriginals",
-            isDirectory: true
-        )
+        DeskCatLegacy.originalsRoot
     }
 
     private func originalExtension(
@@ -218,7 +215,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
         let home = fm.homeDirectoryForCurrentUser
         var candidates: [URL] = []
         var roots = [home.appendingPathComponent("Desktop"), home.appendingPathComponent("Pictures"), home.appendingPathComponent("Pictures/Screenshots"), home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Screenshots"), home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Downloads"), URL(fileURLWithPath: "/Volumes/Macintosh SSD/Screenshots")]
-        let configured = UserDefaults.standard.string(forKey: "keycatScreenshotSearchFolder")
+        let configured = UserDefaults.standard.string(forKey: "deskcatScreenshotSearchFolder")
         if let configured, !configured.isEmpty { roots.insert(URL(fileURLWithPath: (configured as NSString).expandingTildeInPath), at: 0) }
         #if os(macOS)
         if let defaults = UserDefaults(suiteName: "com.apple.screencapture"), let location = defaults.string(forKey: "location"), !location.isEmpty { roots.append(URL(fileURLWithPath: (location as NSString).expandingTildeInPath)) }
@@ -327,7 +324,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
         if let type = try mirrorType(target) {
             guard type == .typeRegular, try Data(contentsOf: target, options: .mappedIfSafe) == payload else { throw fileArchiveError("原件内容已变更，未覆盖，SQLite 仍保留") }
         } else {
-            let stage = day.appendingPathComponent(".keycat-naming-" + UUID().uuidString)
+            let stage = day.appendingPathComponent(".deskcat-naming-" + UUID().uuidString)
             defer { try? fm.removeItem(at: stage) }
             try payload.write(to: stage, options: .atomic)
             try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: stage.path)
@@ -416,7 +413,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
                     failures += 1
 
                     NSLog(
-                        "KeyCat original export failed: %@",
+                        "DeskCat original export failed: %@",
                         error.localizedDescription
                     )
                 }
@@ -642,7 +639,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
         try step(mark)
         try exec(db, "RELEASE legacy_recovery")
         complete = true
-        NSLog("KeyCat historical file recovery: %d archived, %d skipped", archived, raw.count - archived)
+        NSLog("DeskCat historical file recovery: %d archived, %d skipped", archived, raw.count - archived)
     }
 
     private func archiveFileSelection(_ db: OpaquePointer, id: String, payload: Data, ordinalOffset: Int = 0) throws {
@@ -661,7 +658,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
             guard validArchiveName(name), source.path != "/",
                   !within(url, source), !within(originalsRoot, source),
                   !within(source, url.deletingLastPathComponent()), !within(source, originalsRoot) else {
-                throw fileArchiveError("不允许归档 KeyCat 自身的数据目录或其上级目录")
+                throw fileArchiveError("不允许归档 DeskCat 自身的数据目录或其上级目录")
             }
             let attrs = try FileManager.default.attributesOfItem(atPath: source.path)
             let type = attrs[.type] as? FileAttributeType
@@ -789,11 +786,12 @@ private final class CatClipboardLibrary: @unchecked Sendable {
         var isDirectory: ObjCBool = false
         guard fm.fileExists(atPath: originalsRoot.deletingLastPathComponent().path, isDirectory: &isDirectory), isDirectory.boolValue else { throw fileArchiveError("外置原件目录不可用，SQLite 归档仍保留") }
         func roots(_ base: URL) -> [URL] { entries.map { base.appendingPathComponent(slot($0.ordinal), isDirectory: true).appendingPathComponent($0.name) } }
-        let markerName = ".keycat-sha256.json"
+        let markerName = ".deskcat-sha256.json"
         let existingFolder = try mirrorType(folder) != nil ? folder : oldFolder
         if let type = try mirrorType(existingFolder) {
             guard type == .typeDirectory else { throw fileArchiveError("原件目录不是普通目录") }
-            let markerURL = existingFolder.appendingPathComponent(markerName)
+            let currentMarker = existingFolder.appendingPathComponent(markerName)
+            let markerURL = fm.fileExists(atPath: currentMarker.path) ? currentMarker : existingFolder.appendingPathComponent(".keycat-sha256.json")
             guard try mirrorType(markerURL) == .typeRegular else { throw fileArchiveError("归档校验清单无效") }
             let marker = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: markerURL))
             for (entry, root) in zip(entries, roots(existingFolder)) {
@@ -806,7 +804,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
             return roots(folder)
         }
         try fm.createDirectory(at: parent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let stage = parent.appendingPathComponent(".keycat-pending-" + UUID().uuidString, isDirectory: true)
+        let stage = parent.appendingPathComponent(".deskcat-pending-" + UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         defer { if fm.fileExists(atPath: stage.path) { try? fm.removeItem(at: stage) } }
         var marker = [String: String]()
@@ -995,7 +993,7 @@ private final class CatClipboardLibrary: @unchecked Sendable {
                         } catch {
                             failed += 1
                             NSLog(
-                                "KeyCat original deletion failed: %@",
+                                "DeskCat original deletion failed: %@",
                                 error.localizedDescription
                             )
                         }
@@ -1014,19 +1012,19 @@ private final class CatClipboardLibrary: @unchecked Sendable {
 }
 
 @MainActor
-final class KeyCatArchiveController {
+final class DeskCatArchiveController {
     private weak var app: AppDelegate?
     private let defaults = UserDefaults.standard
-    private lazy var library: CatClipboardLibrary? = app.map { CatClipboardLibrary(url: $0.supportFile("KeyCatClipboard.sqlite")) }
+    private lazy var library: CatClipboardLibrary? = app.map { CatClipboardLibrary(url: $0.supportFile("DeskCatClipboard.sqlite")) }
     private var ignoredRevision: Int?
     private var timer: Timer?
     private var busy = false
     private var backupMessage = ""
     private var libraryMessage = ""
-    private let backupBookmark = "keycatArchiveFolderBookmark"
-    private let autoKey = "keycatArchiveAutomatic"
-    private let historyKey = "keycatClipboardHistoryEnabled"
-    private let categoryKeys = ["text": "keycatClipboardHistoryText", "files": "keycatClipboardHistoryFiles", "image": "keycatClipboardHistoryImages"]
+    private let backupBookmark = "deskcatArchiveFolderBookmark"
+    private let autoKey = "deskcatArchiveAutomatic"
+    private let historyKey = "deskcatClipboardHistoryEnabled"
+    private let categoryKeys = ["text": "deskcatClipboardHistoryText", "files": "deskcatClipboardHistoryFiles", "image": "deskcatClipboardHistoryImages"]
 
     init(app: AppDelegate) { self.app = app }
     private var originalsBackfillStarted = false
@@ -1038,7 +1036,7 @@ final class KeyCatArchiveController {
               !app.privacy,
               FileManager.default.fileExists(
                 atPath: app.supportFile(
-                    "KeyCatClipboard.sqlite"
+                    "DeskCatClipboard.sqlite"
                 ).path
               )
         else {
@@ -1053,7 +1051,7 @@ final class KeyCatArchiveController {
 
             case .success(let count):
                 NSLog(
-                    "KeyCat original files verified: %d",
+                    "DeskCat original files verified: %d",
                     count
                 )
 
@@ -1063,7 +1061,7 @@ final class KeyCatArchiveController {
                     error.localizedDescription
 
                 NSLog(
-                    "KeyCat original backfill: %@",
+                    "DeskCat original backfill: %@",
                     error.localizedDescription
                 )
             }
@@ -1078,9 +1076,9 @@ final class KeyCatArchiveController {
     private func report(_ result: [String: Any]) { app?.stats.archiveResult(result) }
     private func replyBackup() {
         report(["page": "backup", "busy": busy, "message": backupMessage,
-                "folder": defaults.string(forKey: "keycatArchiveFolderPath") ?? "",
+                "folder": defaults.string(forKey: "deskcatArchiveFolderPath") ?? "",
                 "automatic": defaults.bool(forKey: autoKey),
-                "lastBackup": defaults.double(forKey: "keycatArchiveLastBackup")])
+                "lastBackup": defaults.double(forKey: "deskcatArchiveLastBackup")])
     }
     private func replyClipboard() {
         startOriginalBackfill()
@@ -1088,7 +1086,7 @@ final class KeyCatArchiveController {
         let types = categoryKeys.mapValues { defaults.bool(forKey: $0) }
         let state: [String: Any] = ["page": "clipboard", "enabled": enabled, "types": types, "message": libraryMessage]
         // An untouched installation must not create a clipboard database.
-        guard let app, FileManager.default.fileExists(atPath: app.supportFile("KeyCatClipboard.sqlite").path) || enabled else {
+        guard let app, FileManager.default.fileExists(atPath: app.supportFile("DeskCatClipboard.sqlite").path) || enabled else {
             var result = state; result["rows"] = []; report(result); return
         }
         library?.list { [weak self] result in
@@ -1206,7 +1204,7 @@ final class KeyCatArchiveController {
             MainActor.assumeIsolated { self?.backupNow() }
         }
         RunLoop.main.add(t, forMode: .common); timer = t
-        if Date().timeIntervalSince1970 - defaults.double(forKey: "keycatArchiveLastBackup") > 3600 {
+        if Date().timeIntervalSince1970 - defaults.double(forKey: "deskcatArchiveLastBackup") > 3600 {
             DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
                 guard let self, self.defaults.bool(forKey: self.autoKey) else { return }
                 self.backupNow()
@@ -1232,30 +1230,30 @@ final class KeyCatArchiveController {
             let data: Data
             if let scoped = try? url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil) { data = scoped }
             else { data = try url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) }
-            defaults.set(data, forKey: backupBookmark); defaults.set(url.path, forKey: "keycatArchiveFolderPath")
-            defaults.set(0.0, forKey: "keycatArchiveLastBackup")
+            defaults.set(data, forKey: backupBookmark); defaults.set(url.path, forKey: "deskcatArchiveFolderPath")
+            defaults.set(0.0, forKey: "deskcatArchiveLastBackup")
             backupMessage = "文件夹已选择，尚未创建备份。"
             schedule(); replyBackup()
         } catch { backupMessage = error.localizedDescription; replyBackup() }
     }
     private func deviceID() -> String {
-        if let id = defaults.string(forKey: "keycatArchiveDeviceID"), UUID(uuidString: id) != nil { return id }
-        let id = UUID().uuidString; defaults.set(id, forKey: "keycatArchiveDeviceID"); return id
+        if let id = defaults.string(forKey: "deskcatArchiveDeviceID"), UUID(uuidString: id) != nil { return id }
+        let id = UUID().uuidString; defaults.set(id, forKey: "deskcatArchiveDeviceID"); return id
     }
     private func backupNow() {
         guard !busy, let app else { return }
         let root: URL
         do { root = try folderURL() } catch { backupMessage = error.localizedDescription; replyBackup(); return }
         busy = true; backupMessage = "正在生成一致性快照…"; replyBackup()
-        let target = root.appendingPathComponent("KeyCat Backups", isDirectory: true)
-            .appendingPathComponent(deviceID(), isDirectory: true).appendingPathComponent("KeyCatBackup.sqlite")
+        let target = root.appendingPathComponent("DeskCat Backups", isDirectory: true)
+            .appendingPathComponent(deviceID(), isDirectory: true).appendingPathComponent("DeskCatBackup.sqlite")
         let fallback = app.memoryJSON
         func write(_ memory: String) {
             app.inputStatistics.archiveBackup(to: target, scope: root, memory: memory) { [weak self] result in
                 guard let self else { return }; self.busy = false
                 switch result {
                 case .success:
-                    self.defaults.set(Date().timeIntervalSince1970, forKey: "keycatArchiveLastBackup")
+                    self.defaults.set(Date().timeIntervalSince1970, forKey: "deskcatArchiveLastBackup")
                     self.backupMessage = "统计与猫咪记忆快照已保存。云盘上传进度由系统管理。"
                 case .failure(let error): self.backupMessage = error.localizedDescription
                 }
@@ -1271,7 +1269,7 @@ final class KeyCatArchiveController {
     private func restore() {
         guard !busy, let app else { return }
         let panel = NSOpenPanel(); panel.canChooseFiles = true; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = [UTType(filenameExtension: "sqlite") ?? .database]; panel.message = "选择 KeyCatBackup.sqlite 快照"
+        panel.allowedContentTypes = [UTType(filenameExtension: "sqlite") ?? .database]; panel.message = "选择 DeskCatBackup.sqlite 快照"
         guard panel.runModal() == .OK, let source = panel.url else { return }
         guard confirm("合并恢复备份？", "旧分钟记录与新毫秒事件分开合并；相同来源、时间及分类的计数取较大值，不覆盖已有数据。小猫记忆仍按每日快照合并。") else { return }
         busy = true; backupMessage = "正在验证并合并快照…"; replyBackup()
@@ -1294,7 +1292,7 @@ final class KeyCatArchiveController {
     }
     private func exportCSV() {
         guard !busy, let app else { return }
-        let panel = NSSavePanel(); panel.allowedContentTypes = [.commaSeparatedText]; panel.nameFieldStringValue = "KeyCatStatistics.csv"
+        let panel = NSSavePanel(); panel.allowedContentTypes = [.commaSeparatedText]; panel.nameFieldStringValue = "DeskCatStatistics.csv"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         busy = true; backupMessage = "正在导出…"; replyBackup()
         app.inputStatistics.archiveCSV(to: url) { [weak self] result in
@@ -1330,7 +1328,7 @@ final class KeyCatArchiveController {
                 }
                 self.replyBackup()
             }
-        case "reveal": if let app { NSWorkspace.shared.activateFileViewerSelecting([app.supportFile("KeyCatStatistics.sqlite")]) }
+        case "reveal": if let app { NSWorkspace.shared.activateFileViewerSelecting([app.supportFile("DeskCatStatistics.sqlite")]) }
         case "clipboardStatus": replyClipboard()
         case "clipboardEnabled":
             let on = request["enabled"] as? Bool ?? false

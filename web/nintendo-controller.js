@@ -1,7 +1,7 @@
 // Independent state adapter. Include in the existing page before subscribing.
 (() => {
   const state = { connected: false, gameMode: false, pose: 'float', buttons: new Set(), axes: [0,0,0,0], raw: [2048,2048,2048,2048], edges: [] };
-  window.addEventListener('keycat-controller', ({ detail: e }) => {
+  window.addEventListener('deskcat-controller', ({ detail: e }) => {
     if (!e) return;
     switch(e.kind) {
       case 'connected': state.connected = true; break;
@@ -82,7 +82,7 @@
   }
   return {reset,step};
 }
-  window.KeyCatNintendo = {
+  window.DeskCatNintendo = {
     createPawScheduler,
     state,
     drainEdges: () => state.edges.splice(0),
