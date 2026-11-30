@@ -14,6 +14,7 @@
     role: 'both', persist: true, outfit: null };
   const S = {
     lastInput: now(), lastKey: -100, lastMouse: -100, mouseDown: false,
+    musicPlaying: false, musicListening: false, lastDeskInput: now(), deskKeys: new Set(), deskMouseDown: false,
     cursor: null, cursorSeen: -100, petting: false, petUntil: 0, petX: 0,
     sleep: 0, asleep: false, wakeAt: -100, nextBlink: now() + 3, nextZ: 0,
     rub: 0, busyUntil: now() + 2, lastPaw: 'R', hit: 'none',
@@ -250,6 +251,7 @@
 
   // Bookkeeping for any real input: the work session for break reminders, greetings, stats.
   function noteInput(kind) {
+    deskActivity();
     const w = Date.now();
     if (S.lastInputWall && w - S.lastInputWall > 3 * 3600e3) S.greetPending = true;
     // A gap of three minutes or more counts as a break; the work session starts over.
@@ -260,6 +262,52 @@
       S.greetPending = false;
       say(new Date().getHours() < 11 ? '早呀' : '回来啦', 2.4);
       heart(now());
+    }
+  }
+
+  // Music is a presentation state, never a reason to disable input or statistics.
+  const MUSIC_IDLE = 5;
+  function applyDeskVisibility() {
+    const hidden = !!window.DeskCatNintendo?.showController || S.musicListening;
+    keyboard.group.visible = !hidden && opts.role !== 'mouse';
+    mouseProp.setVisible(!hidden && opts.role !== 'keys');
+  }
+  function setListening(on, t = now()) {
+    if (S.musicListening === on) return;
+    S.musicListening = on;
+    applyDeskVisibility();
+    if (on) {
+      if (S.scene) endScene(t, true);
+      S.act = null;
+      S.nag = null;
+      S.lying = null;
+      S.stop = null;
+      S.stretchUntil = 0;
+      S.yawn = null; S.yawnAt = 0;
+      S.asleep = false; S.sleepPose = 'loaf';
+      S.annoy = 0; S.cross = false; S.curiousUntil = -100;
+      S.lastKey = -100; S.lastMouse = -100;
+      S.keysQuietSince = t;
+      S.sleep = 0;
+      P.lie.set(0); P.melt.set(0); P.doze.set(0); P.tailLie.set(0);
+      clearDeskInputVisuals();
+      clearSpeechBubble();
+    }
+    S.busyUntil = Math.max(S.busyUntil, t + 1);
+    renderCapsLockState();
+  }
+  function deskActivity(t = now()) {
+    S.lastDeskInput = t;
+    if (S.musicListening) setListening(false, t);
+  }
+  function updateMusicPose(t) {
+    const wanted = S.musicPlaying && !opts.privacy && !(!!window.DeskCatNintendo?.showController) &&
+      !S.deskMouseDown && !S.deskKeys.size && !S.rawPadActive && !S.petting &&
+      t - S.lastDeskInput >= MUSIC_IDLE;
+    setListening(wanted, t);
+    if (wanted) {
+      S.asleep = false;
+      S.busyUntil = Math.max(S.busyUntil, t + 0.2);
     }
   }
 
@@ -313,7 +361,11 @@
   function key(code, down, symbol = null, systemFunction = false) {
     const t = now();
     if (MODS.has(code)) { if (down) S.mods.add(code); else S.mods.delete(code); }
+    if (code !== 'CapsLock' && !systemFunction) {
+      if (down) S.deskKeys.add(code); else S.deskKeys.delete(code);
+    }
     if (down) { noteInput('key'); S.lastUserKey = t; }
+    else if (S.musicPlaying) deskActivity(t);
     // The mouse cat of a pair notices the typing but leaves it to the other one.
     if (opts.role === 'mouse') { if (down) wake(t); return; }
     const k = keyboard.resolve(code);
@@ -1736,8 +1788,8 @@
     const controllerShown = !!window.DeskCatNintendo?.showController;
     if (controllerShown !== controllerWasShown) {
       controllerWasShown = controllerShown;
-      keyboard.group.visible = !controllerShown && opts.role !== 'mouse';
-      mouseProp.setVisible(!controllerShown && opts.role !== 'keys');
+      if (controllerShown) setListening(false, t);
+      applyDeskVisibility();
       clearDeskInputVisuals();
       S.keysQuietSince = t;
       if (controllerShown) {
@@ -1758,10 +1810,11 @@
       S.lastInput = t;
       S.busyUntil = Math.max(S.busyUntil, t + 0.15);
     }
+    updateMusicPose(t);
     const idle = t - S.lastInput;
     const wall = Date.now(), wallDt = clamp((wall - S.lastWall) / 1000, 0, 5);
     S.lastWall = wall;
-    if (!S.asleep && !S.petting && !S.nag && idle > opts.sleepAfter) {
+    if (!S.musicListening && !S.asleep && !S.petting && !S.nag && idle > opts.sleepAfter) {
       S.asleep = true;
       // Picks how to sleep this time.
       const r = Math.random();
@@ -1821,7 +1874,7 @@
 
     // The break reminder: after a long stretch of work, it lies down across the keys.
     const pomoOn = !!S.pomo;
-    if (!S.nag && TUNING.breakAfter > 0 && !pomoOn && !S.asleep && opts.role !== 'mouse'
+    if (!S.musicListening && !S.nag && TUNING.breakAfter > 0 && !pomoOn && !S.asleep && opts.role !== 'mouse'
       && wall - S.workStart > TUNING.breakAfter * 60e3 && wall - S.lastInputWall < 10e3) {
       S.nag = { t0: t, lastSay: t };
       if (S.scene) endScene(t, true);
@@ -1886,7 +1939,7 @@
     }
     cat.setYawn(yawnOpen);
     // After a wake-up yawn, if left alone, it stretches its front legs out over the keys.
-    if (!S.yawn && t < S.stretchUntil && !S.scene && idle > 1.2 && !S.asleep && !S.lying && !S.nag) {
+    if (!S.musicListening && !S.yawn && t < S.stretchUntil && !S.scene && idle > 1.2 && !S.asleep && !S.lying && !S.nag) {
       S.stretchUntil = 0;
       startScene('stretch', t);
     }
@@ -1901,7 +1954,7 @@
 
     // Over the keys: to make you take a break, or asleep there after a long while alone.
     let lieWant = null;
-    if (!controllerShown && (S.nag || (S.asleep && S.sleepPose === 'board'))) lieWant = 'board';
+    if (!S.musicListening && !controllerShown && (S.nag || (S.asleep && S.sleepPose === 'board'))) lieWant = 'board';
     if (lieWant && lieWant !== S.lieAt && P.lie.x > 0.05) lieWant = null;     // get up first, then move
     else if (lieWant) S.lieAt = lieWant;
     if (lieWant && (!S.lying || S.lying.up)) S.lying = { at: lieWant, t0: t, calm: S.asleep };
@@ -1970,7 +2023,7 @@
     const idleFor = t - S.lastInput;
     const friendNear = S.friend && Math.abs(S.friend.x - hs.x) < 520 && Math.abs(S.friend.y - hs.y) < 300;
     if (S.act && t > S.act.t0 + S.act.dur) S.act = null;
-    if (!S.act && !sc && t > S.nextAct && idleFor > 2.5 && !S.asleep && !pet && !S.cross && !curiousNow && !quiet && !S.nag && !sulking) {
+    if (!S.musicListening && !S.act && !sc && t > S.nextAct && idleFor > 2.5 && !S.asleep && !pet && !S.cross && !curiousNow && !quiet && !S.nag && !sulking) {
       S.nextAct = t + 4 + Math.random() * 5;
       const r = Math.random();
       if (opts.cup && !S.cupFall && !S.cupBackAt && idleFor > 20 && t > S.nextPush && r < 0.25 && opts.role !== 'keys') {
@@ -1988,7 +2041,7 @@
       S.busyUntil = Math.max(S.busyUntil, t + (S.act ? S.act.dur : 1) + 0.8);
     }
     // Only using the mouse for a long while, it comes looking for attention.
-    if (!controllerShown && !sc && TUNING.needyAfter > 0 && !quiet && !S.asleep && !S.nag && opts.role !== 'mouse' && t - S.lastMouse < 5
+    if (!S.musicListening && !controllerShown && !sc && TUNING.needyAfter > 0 && !quiet && !S.asleep && !S.nag && opts.role !== 'mouse' && t - S.lastMouse < 5
       && t - S.keysQuietSince > TUNING.needyAfter * 60 && t > S.nextNudge) {
       S.nextNudge = t + TUNING.needyAfter * 60;
       S.keysQuietSince = t;
@@ -2155,7 +2208,7 @@
     // Looking at you: straight out of the screen.
     const atYou = (push && ['check', 'caught', 'innocent'].includes(push.b.kind)) || (sc && sc.kind === 'nudge' && t - sc.t0 > 0.7)
       || (S.nag && t - S.lastKey > 0.6 && !staring) || stopping(t);
-    if (atYou) focus = null;
+    if (atYou || S.musicListening) focus = null;
     let lx = 0, ly = 0;
     if (focus) {
       lx = clamp((focus.x - headScreen.x) / 260, -1, 1);
@@ -2182,7 +2235,7 @@
     // Washing, it turns and tips its head down onto the paw.
     const licking = act && act.kind === 'groom' ? actEnv : 0;
     P.yaw.step(mix(lx * follow, huff, huffing) + petSide * 0.18 * S.rub + 0.14 * licking, dt);
-    let nod = 0;
+    let nod = S.musicListening ? 0.055 * Math.sin(t * 4.2) : 0;
     if (act && act.kind === 'nod') nod = Math.sin(clamp(actU, 0, 1) * Math.PI * 2) * 0.22;
     if (sc && sc.kind === 'stretch') nod -= 0.12 * scEnv;
     if (licking) nod += (0.16 + 0.1 * lick(t)) * licking;
@@ -2200,6 +2253,7 @@
     roll2 += 0.2 * curious * (lx >= 0 ? -1 : 1);
     // Curled up, it rests its head over to one side.
     if (S.sleepPose === 'curl') roll2 += 0.35 * S.sleep;
+    if (S.musicListening) roll2 = 0.10 * Math.sin(t * 2.1);
     P.roll.step(roll2 - petSide * 0.12 * S.rub + 0.08 * S.sleep - 0.14 * licking, dt);
     // Lying, the head is put down where the pose rests it, tipped over onto its chin or cheek, its
     // face still turned to you; the neck runs into it from behind. Sitting it stays upright
@@ -2558,6 +2612,7 @@
   let stableScrollKind = null;
 
   function showMousePopup(kind, label, symbol) {
+    deskActivity();
     if (window.DeskCatNintendo?.showController) return;
     const isScroll =
       /^(?:Pad)?Scroll(?:Up|Down|Left|Right)$/.test(kind);
@@ -2709,7 +2764,7 @@
 
     const wanted =
       !window.DeskCatNintendo?.showController &&
-      !opts.privacy &&
+      !S.musicListening && !opts.privacy &&
       opts.role !== 'mouse' &&
       (
         capsLockVisual.locked ||
@@ -2858,6 +2913,7 @@
     key(code, down, symbol = null, systemFunction = false) { key(code, down, symbol, systemFunction); },
     physicalMouseMove(dxMM, dyMM) {
       if (!Number.isFinite(dxMM) || !Number.isFinite(dyMM)) return;
+      if (Math.abs(dxMM) + Math.abs(dyMM) > 0) deskActivity();
       mouseProp.physicalMove(dxMM, dyMM);
       if (S.pointerDevice !== 'mouse') return;
       const t = now();
@@ -2870,7 +2926,8 @@
       const was = S.rawPadActive;
       S.rawPadActive = !!active;
       S.rawPadSeen = true;
-      if (!active) { if (was) S.lastMouse = now() - 1.4; return; }
+      if (!active) { if (was) { S.lastMouse = now() - 1.4; deskActivity(); } return; }
+      deskActivity();
       const oldX = K.trackpadProp.offset.x, oldZ = K.trackpadProp.offset.z;
       K.trackpadProp.setContact(x, y);
       if (S.pointerDevice !== 'trackpad') return;
@@ -2884,6 +2941,8 @@
     },
     mouseMove(dx, dy, nativePhysical = false) {
       const t = now();
+      if (Math.abs(dx) + Math.abs(dy) === 0) return;
+      deskActivity(t);
       if (Math.abs(dx) + Math.abs(dy) < 0.5) return;
       S.lastMouse = t;
       // Distance travelled, for the pointer speed that makes the cat curious.
@@ -2901,6 +2960,8 @@
     },
     mouseButton(down) {
       const t = now();
+      S.deskMouseDown = !!down;
+      deskActivity(t);
       S.mouseDown = down && opts.role !== 'keys';
       S.lastMouse = t;
       if (S.mouseDown && S.pointerDevice !== 'trackpad') {
@@ -2911,6 +2972,7 @@
     },
     // Canvas CSS pixels; may lie outside the canvas so the eyes keep following the pointer.
     cursor(x, y) {
+      if (S.cursor && (S.cursor.x !== x || S.cursor.y !== y)) deskActivity();
       if (!S.cursor || Math.abs(S.cursor.x - x) + Math.abs(S.cursor.y - y) > 3) S.cursorSeen = now();
       S.cursor = { x, y };
       S.busyUntil = Math.max(S.busyUntil, now() + 0.6);
@@ -2934,6 +2996,16 @@
       S.lastPetDown = t;
       if (S.nag) endNag('snooze', t);
       wake(t);
+    },
+    musicPlaying(on) {
+      const playing = Boolean(on) && !opts.privacy;
+      if (S.musicPlaying === playing) return;
+      S.musicPlaying = playing;
+      if (!playing) {
+        setListening(false);
+        S.lastInput = now();
+      } else { updateMusicPose(now()); }
+      S.busyUntil = Math.max(S.busyUntil, now() + 1);
     },
     options(o) {
       const wasPomo = opts.pomodoro;
@@ -2963,8 +3035,8 @@
         for (const g of TUNING_SCHEMA) for (const it of g.items) TUNING[it.key] = it.key in o.tune ? o.tune[it.key] : it.def;
       }
       cat.setLook(Object.fromEntries(Object.entries(o).filter(([k]) => k in cat.look)));
-      keyboard.group.visible = !window.DeskCatNintendo?.showController && opts.role !== 'mouse';
-      mouseProp.setVisible(!window.DeskCatNintendo?.showController && opts.role !== 'keys');
+      if (opts.privacy) { S.musicPlaying = false; setListening(false); }
+      applyDeskVisibility();
       life.setPersist(opts.persist);
       if (opts.pomodoro && !wasPomo) S.pomo = { phase: 'focus', until: Date.now() + TUNING.pomoFocus * 60e3 };
       if (!opts.pomodoro) S.pomo = null;
@@ -3020,6 +3092,7 @@
     // Makes the cat curious for a few seconds (the 调节 window's 试试 button).
     curiousNow(seconds = 3) { const t = now(); S.curiousUntil = t + seconds; S.busyUntil = t + seconds + 1; wake(t); },
     reset() {
+      S.deskKeys.clear(); S.deskMouseDown = false; deskActivity();
       S.mouseDown = false; S.rawPadActive = false; S.lastMouse = -100; S.lastKey = -100; S.petting = false; S.petUntil = 0;
       S.asleep = false; S.sleep = 0; S.lastInput = now(); S.busyUntil = now() + 2;
       S.strokes = []; S.excite = 0; S.act = null; S.nextAct = now() + 4;

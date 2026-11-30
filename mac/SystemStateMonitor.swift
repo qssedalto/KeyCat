@@ -32,6 +32,14 @@ final class DeskCatSystemStateMonitor {
     private var hiddenWindows: [UInt32: Window] = [:]
     private var desktopPending: DesktopPending?
     private var desktopClickUntil: TimeInterval = 0
+    private let musicBundles = ["com.apple.Music", "com.spotify.client"]
+    private var musicStates: [String: String] = [:]
+    private var musicRevisions: [String: Int] = [:]
+    private var lastMusicCheck: TimeInterval = -100
+    private var lastMusicQuery: TimeInterval = -100
+    private var musicQueryInFlight = false
+    private var musicEpoch = 0
+    private(set) var musicPlaying = false
     private var mediaGeneration = 0
     private var mediaRequestedUntil: TimeInterval = 0
     private var lastFocusDebug = false
@@ -97,10 +105,11 @@ final class DeskCatSystemStateMonitor {
         for (notification, bundle) in [("com.apple.Music.playerInfo", "com.apple.Music"), ("com.apple.iTunes.playerInfo", "com.apple.Music"), ("com.spotify.client.PlaybackStateChanged", "com.spotify.client")] {
             tokens.append(center.addObserver(forName: Notification.Name(notification), object: nil, queue: .main) { [weak self] note in
                 MainActor.assumeIsolated {
-                    guard let self, self.enabled, self.mediaRequestedUntil > self.now,
+                    guard let self, self.enabled,
                           !NSRunningApplication.runningApplications(withBundleIdentifier: bundle).isEmpty,
                           let state = (note.userInfo?["Player State"] as? String)?.lowercased() else { return }
-                    if self.reportMedia(state, bundle: bundle) {
+                    self.updateMusicState(state, bundle: bundle)
+                    if self.mediaRequestedUntil > self.now, self.reportMedia(state, bundle: bundle) {
                         self.mediaRequestedUntil = 0
                         self.mediaGeneration += 1
                     }
@@ -132,6 +141,7 @@ final class DeskCatSystemStateMonitor {
         for token in workspaceTokens { NSWorkspace.shared.notificationCenter.removeObserver(token) }
         tokens.removeAll(); workspaceTokens.removeAll()
         reset()
+        clearMusicState()
     }
     private func reset() {
         snapshot.removeAll(); snapshotAt = -100
@@ -458,9 +468,81 @@ final class DeskCatSystemStateMonitor {
         default: break
         }
     }
+    private func publishMusicState() {
+        let playing = enabled && musicStates.values.contains("playing")
+        guard playing != musicPlaying else { return }
+        musicPlaying = playing
+        app?.js("cat.musicPlaying(\(playing))")
+    }
+    private func clearMusicState() {
+        musicEpoch += 1
+        musicQueryInFlight = false
+        musicStates.removeAll()
+        musicRevisions.removeAll()
+        lastMusicQuery = -100
+        publishMusicState()
+    }
+    private func updateMusicState(_ state: String, bundle: String) {
+        guard ["playing", "paused", "stopped"].contains(state) else { return }
+        musicRevisions[bundle, default: 0] += 1
+        musicStates[bundle] = state
+        publishMusicState()
+    }
+    // Notifications are the primary source. A low-frequency read-only query is
+    // allowed only under the existing, explicit media automation preference.
+    func pollMusicPlayback() {
+        guard enabled else {
+            if !musicStates.isEmpty || musicPlaying || musicQueryInFlight { clearMusicState() }
+            return
+        }
+        guard now - lastMusicCheck >= 1 else { return }
+        lastMusicCheck = now
+        let running = musicBundles.filter { !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty }
+        for bundle in musicBundles where !running.contains(bundle) {
+            if musicStates.removeValue(forKey: bundle) != nil { musicRevisions[bundle, default: 0] += 1 }
+        }
+        publishMusicState()
+        guard !running.isEmpty, !musicQueryInFlight,
+              UserDefaults.standard.bool(forKey: "systemMediaAutomation"),
+              now - lastMusicQuery >= 15 else { return }
+        lastMusicQuery = now
+        musicQueryInFlight = true
+        let epoch = musicEpoch
+        let revisions = musicRevisions
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var states: [String: String] = [:]
+            for id in running {
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+                p.arguments = ["-e", "if application id \"\(id)\" is running then", "-e",
+                               "tell application id \"\(id)\" to get player state as text", "-e", "end if"]
+                let pipe = Pipe()
+                p.standardOutput = pipe
+                p.standardError = FileHandle.nullDevice
+                guard (try? p.run()) != nil else { continue }
+                let deadline = Date().addingTimeInterval(2)
+                while p.isRunning && Date() < deadline { Thread.sleep(forTimeInterval: 0.04) }
+                if p.isRunning { p.terminate(); continue }
+                guard p.terminationStatus == 0 else { continue }
+                states[id] = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            }
+            let result = states
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.musicEpoch == epoch else { return }
+                self.musicQueryInFlight = false
+                guard self.enabled, UserDefaults.standard.bool(forKey: "systemMediaAutomation") else { return }
+                for (id, state) in result where self.musicRevisions[id, default: 0] == revisions[id, default: 0] {
+                    guard !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty else { continue }
+                    self.updateMusicState(state, bundle: id)
+                }
+            }
+        }
+    }
     @discardableResult
     private func reportMedia(_ state: String, bundle: String) -> Bool {
         guard enabled, let app else { return false }
+        updateMusicState(state, bundle: bundle)
         let name = bundle == "com.apple.Music" ? "音乐" : "Spotify"
         switch state {
         case "playing": app.systemFeedback("正在播放", kind: "playing", detail: name)

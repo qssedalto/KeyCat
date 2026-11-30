@@ -530,6 +530,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             sendNintendoPose()
             pollNintendoGameMode(force: true)
         }
+        cat.js("cat.musicPlaying(\(systemStateMonitor.musicPlaying))")
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())
@@ -616,6 +617,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func tick() {
+        systemStateMonitor.pollMusicPlayback()
         pollNintendoInput()
         updateNintendoKeyboard()
         pollNintendoGameMode()
