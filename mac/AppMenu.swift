@@ -73,7 +73,8 @@ extension AppDelegate {
             submenu("手动 BPM", [("60 BPM",60),("80 BPM",80),("100 BPM",100),("120 BPM",120),
                 ("128 BPM",128),("140 BPM",140),("160 BPM",160),("180 BPM",180),("200 BPM",200)],
                 selected: musicManualBPM) { $0.setMusicAudio(false); $0.musicManualBPM = $1 },
-            item("跟着歌曲点拍（连续点至少 3 次）") { $0.tapMusicTempo() },
+            item("自定义 BPM…") { $0.showCustomMusicBPM() },
+            item("跟着歌曲点拍…") { $0.showMusicTapPanel() },
             toggle("允许读取播放器状态（Apple Events）", defaults.bool(forKey: "systemMediaAutomation")) {
                 $0.defaults.set(!$0.defaults.bool(forKey: "systemMediaAutomation"), forKey: "systemMediaAutomation")
             }
