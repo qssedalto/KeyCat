@@ -15,7 +15,7 @@
   const S = {
     lastInput: now(), lastKey: -100, lastMouse: -100, mouseDown: false,
     musicPlaying: false, musicListening: false, lastDeskInput: now(), deskKeys: new Set(), deskMouseDown: false,
-    nativeMusicIdle: null, nativeMusicHeld: false, nativeMusicAt: -100, musicBPM: 120, musicPhase: 0, musicPhaseAt: now(),
+    nativeMusicIdle: null, nativeMusicHeld: false, nativeMusicAt: -100, musicForcedUntil: -100, musicPoseReport: '', musicBPM: 120, musicPhase: 0, musicPhaseAt: now(),
     cursor: null, cursorSeen: -100, petting: false, petUntil: 0, petX: 0,
     sleep: 0, asleep: false, wakeAt: -100, nextBlink: now() + 3, nextZ: 0,
     rub: 0, busyUntil: now() + 2, lastPaw: 'R', hit: 'none',
@@ -300,18 +300,31 @@
   }
   function deskActivity(t = now()) {
     S.lastDeskInput = t;
+    // Native HID idle is authoritative when available. Animation callbacks can
+    // include synthesized releases, accumulated motion, and repeated reports.
+    if (S.nativeMusicIdle !== null && t-S.nativeMusicAt < 1) return;
+    if (t < S.musicForcedUntil) return;
     if (S.musicListening) setListening(false, t);
   }
   function updateMusicPose(t) {
     const native = S.nativeMusicIdle !== null && t-S.nativeMusicAt < 1;
-    const idle = native ? Math.min(t-S.lastDeskInput, S.nativeMusicIdle + t-S.nativeMusicAt) : t-S.lastDeskInput;
+    const forced = t < S.musicForcedUntil;
+    const idle = native ? S.nativeMusicIdle + Math.max(0,t-S.nativeMusicAt) : t-S.lastDeskInput;
     const held = native ? S.nativeMusicHeld : (S.deskMouseDown || S.deskKeys.size || S.rawPadActive);
-    const wanted = S.musicPlaying && !opts.privacy && !(!!window.DeskCatNintendo?.showController) &&
-      !held && !S.petting && idle >= MUSIC_IDLE;
+    const game = !!window.DeskCatNintendo?.showController;
+    const wanted = S.musicPlaying && !opts.privacy && !game &&
+      (forced || (!held && !S.petting && idle >= MUSIC_IDLE));
     setListening(wanted, t);
     if (wanted) {
       S.asleep = false;
       S.busyUntil = Math.max(S.busyUntil, t + 0.2);
+    }
+    const status = !S.musicPlaying ? '未开启' : opts.privacy ? '隐私模式' :
+      game ? '手柄模式优先' : wanted ? '正在听歌 · 外设已收起' :
+      held ? '检测到按住的键鼠' : S.petting ? '正在互动' : '等待键鼠空闲';
+    if (status !== S.musicPoseReport) {
+      S.musicPoseReport = status;
+      post({ musicPose: status });
     }
   }
 
@@ -3006,13 +3019,22 @@
       S.musicPhase = beat ? phase + 0.45 * (Math.round(phase) - phase) : phase;
       S.musicPhaseAt = t; S.musicBPM = bpm;
     },
-    musicIdle(seconds, held) {
+    musicEnterNow() {
+      if (opts.privacy) return;
+      S.musicPlaying = true;
+      S.musicForcedUntil = now() + 0.8;
+      updateMusicPose(now());
+    },
+    musicIdle(seconds, held, menuInput = false) {
       const t = now();
       if (!Number.isFinite(seconds)) return;
       S.nativeMusicIdle = Math.max(0, seconds);
       S.nativeMusicHeld = Boolean(held);
       S.nativeMusicAt = t;
-      if (held || seconds < 0.25) deskActivity(t);
+      if (!menuInput && (held || seconds < 0.35)) {
+        S.lastDeskInput = t;
+        if (t >= S.musicForcedUntil || held) S.musicForcedUntil = -100;
+      }
       updateMusicPose(t);
     },
     musicPlaying(on) {
@@ -3020,6 +3042,7 @@
       if (S.musicPlaying === playing) return;
       S.musicPlaying = playing;
       if (!playing) {
+        S.musicForcedUntil = -100;
         setListening(false);
         S.lastInput = now();
       } else { updateMusicPose(now()); }
@@ -3053,7 +3076,7 @@
         for (const g of TUNING_SCHEMA) for (const it of g.items) TUNING[it.key] = it.key in o.tune ? o.tune[it.key] : it.def;
       }
       cat.setLook(Object.fromEntries(Object.entries(o).filter(([k]) => k in cat.look)));
-      if (opts.privacy) { S.musicPlaying = false; setListening(false); }
+      if (opts.privacy) { S.musicPlaying = false; S.musicForcedUntil = -100; setListening(false); }
       applyDeskVisibility();
       life.setPersist(opts.persist);
       if (opts.pomodoro && !wasPomo) S.pomo = { phase: 'focus', until: Date.now() + TUNING.pomoFocus * 60e3 };
@@ -3110,7 +3133,7 @@
     // Makes the cat curious for a few seconds (the 调节 window's 试试 button).
     curiousNow(seconds = 3) { const t = now(); S.curiousUntil = t + seconds; S.busyUntil = t + seconds + 1; wake(t); },
     reset() {
-      S.deskKeys.clear(); S.deskMouseDown = false; deskActivity();
+      S.deskKeys.clear(); S.deskMouseDown = false; S.musicForcedUntil = -100; deskActivity();
       S.mouseDown = false; S.rawPadActive = false; S.lastMouse = -100; S.lastKey = -100; S.petting = false; S.petUntil = 0;
       S.asleep = false; S.sleep = 0; S.lastInput = now(); S.busyUntil = now() + 2;
       S.strokes = []; S.excite = 0; S.act = null; S.nextAct = now() + 4;

@@ -63,6 +63,9 @@ extension AppDelegate {
             submenu("听歌模式", [("自动检测播放器", "auto"), ("手动开启（无需播放器识别）", "on"), ("关闭", "off")],
                     selected: musicMode) { $0.musicMode = $1 },
             note(musicPresentationPlaying ? "听歌已开启 · 空闲 5 秒收起外设" : "听歌未开启"),
+            note("动画状态：\(musicPoseStatus)"),
+            note(String(format: "键鼠空闲：%.1f 秒", musicIdleReading)),
+            item("立即进入听歌姿态") { $0.musicMode = "on" },
             toggle("实时系统音频节拍检测（需授权）", musicAudioEnabled) {
                 if $0.musicMode == "off" { $0.musicMode = "on" }
                 $0.setMusicAudio(!$0.musicAudioEnabled)
