@@ -66,6 +66,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     var musicTaps: [TimeInterval] = []
     var lastMusicPresentation = false
     var lastMusicIdlePoll: TimeInterval = -100
+    var musicIdleReading: Double = 0
+    var musicPoseStatus = "等待动画页面"
+    var musicManualActivation: TimeInterval = -100
     lazy var adjustmentMonitor = DeskCatAdjustmentMonitor(app: self)
     lazy var clipboardHUD = CatClipboardHUD(app: self)
     lazy var feedbackOverlay = DeskCatFeedbackOverlay(app: self)
@@ -269,6 +272,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         pushOptions(to: cat)
         cat.js("cat.musicPlaying(\(musicPresentationPlaying))")
         cat.js("cat.musicTempo(\(musicEffectiveBPM),false)")
+        if musicMode == "on", musicPresentationPlaying { cat.js("cat.musicEnterNow()") }
         cat.js("cat.pointerDevice('\(pointerDevice)')")
         cat.lastFriend = nil
         cat.js(feedbackSymbolCatalogScript())
@@ -397,7 +401,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Messages from a cat's page: what is under the pointer, the memory to keep, a file to save,
     /// a picture for the 今日小结 card, something to pass on to the other cat.
     func catMessage(_ cat: CatPanel, _ body: [String: Any]) {
-        if let geometry = body["feedbackGeometry"] as? [String: Any] {
+        if let pose = body["musicPose"] as? String {
+            if cat.isMain { musicPoseStatus = pose }
+        } else if let geometry = body["feedbackGeometry"] as? [String: Any] {
             feedbackOverlay.receiveGeometry(geometry, from: cat)
         } else if cat.isMain, let feedback = body["feedbackOverlay"] as? [String: Any] {
             feedbackOverlay.receive(feedback)
@@ -2383,7 +2389,11 @@ extension AppDelegate {
             guard ["auto","on","off"].contains(newValue) else { return }
             defaults.set(newValue, forKey: "musicMode")
             if newValue == "off" { setMusicAudio(false) }
+            musicManualActivation = newValue == "on" ? ProcessInfo.processInfo.systemUptime : -100
             publishMusicPresentation()
+            if newValue == "on", !privacy {
+                js("cat.musicEnterNow()")
+            }
         }
     }
     var musicManualBPM: Int {
@@ -2402,7 +2412,9 @@ extension AppDelegate {
         musicAudioEnabled && musicBeatMonitor.bpm > 0 ? musicBeatMonitor.bpm : Double(musicManualBPM)
     }
     func publishMusicPresentation() {
-        js("cat.musicPlaying(\(musicPresentationPlaying))")
+        let playing = musicPresentationPlaying
+        lastMusicPresentation = playing
+        js("cat.musicPlaying(\(playing))")
         publishMusicTempo(resetPhase: false)
     }
     func publishMusicTempo(resetPhase: Bool) {
@@ -2490,10 +2502,24 @@ extension AppDelegate {
         let types: [CGEventType] = [.keyDown,.keyUp,.flagsChanged,.mouseMoved,.leftMouseDown,.leftMouseUp,
             .rightMouseDown,.rightMouseUp,.otherMouseDown,.otherMouseUp,.scrollWheel,
             .leftMouseDragged,.rightMouseDragged,.otherMouseDragged]
-        let idle = types.map { CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) }.min() ?? 0
+        // Query physical HID events rather than the combined session's synthetic events.
+        let readings = types.map { CGEventSource.secondsSinceLastEventType(.hidSystemState, eventType: $0) }
+            .filter { $0.isFinite && $0 >= 0 }
+        let idle = readings.min() ?? 0
         let held = heldKeys.keys.contains { CGEventSource.keyState(.combinedSessionState,key:CGKeyCode($0)) } ||
             heldModifiers.contains { CGEventSource.keyState(.combinedSessionState,key:CGKeyCode($0)) } ||
             [CGMouseButton.left,.right,.center].contains { CGEventSource.buttonState(.combinedSessionState,button:$0) }
-        if idle.isFinite { js("cat.musicIdle(\(max(0,min(3600,idle))),\(held))") }
+        guard idle.isFinite else { return }
+        // Ignore the click/release used to select the manual menu item itself.
+        // A later real input has a newer timestamp and immediately restores the desk.
+        let lastEvent = t - idle
+        let manualEntry = musicMode == "on" && musicManualActivation > 0
+        let ignoreMenuInput = manualEntry && !held && lastEvent <= musicManualActivation + 0.35
+        if manualEntry && !ignoreMenuInput && t > musicManualActivation + 0.35 {
+            musicManualActivation = -100
+        }
+        let effectiveIdle = ignoreMenuInput ? max(5, idle) : max(0,min(3600,idle))
+        musicIdleReading = effectiveIdle
+        js("cat.musicIdle(\(effectiveIdle),\(held),\(ignoreMenuInput))")
     }
 }
