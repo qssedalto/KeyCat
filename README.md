@@ -9,7 +9,7 @@ DeskCat是桌面伙伴与效率工具：保留猫咪互动、键鼠/手柄反馈
 - ScreenCaptureKit 在选区前获取各显示器的独立原始像素快照；选择期间背景冻结，最终从同一快照裁切 PNG。每次截图限于起始显示器。
 - 滚轮或捏合缩放（1–10×）；按 Option 显示像素放大镜（原图坐标与 sRGB HEX），按 Command 将准星移动速度降至 20%；WASD / 方向键每次移动一个原图像素；Shift 锁定正方形；Space + 拖动移动选区；Return 确认，Esc 取消。未拖动时 Return 设置起点，再按 Return 确认。
 - 选区完成后生成独立置顶卡片；卡片可以拖动、缩放、调透明度、边缘收纳、复制原图、保存 PNG、离线 OCR（中英文）与编辑识别结果。
-- OCR 后按「复制」复制文本；再次按 OCR 按钮切换回原图。保存按钮将原始 PNG 写入 iCloud Drive 的 `~/Library/Mobile Documents/com~apple~CloudDocs/Pictures/Screenshots/DestCat`，目录不存在时自动创建。
+- OCR 后按「复制」复制文本；再次按 OCR 按钮切换回原图。保存按钮将原始 PNG 写入 iCloud Drive 的 `~/Library/Mobile Documents/com~apple~CloudDocs/Pictures/Screenshots/DeskCat`，目录不存在时自动创建。
 - 截图默认只保存在内存中，关闭卡片或退出即丢弃，除非主动保存；截图引擎直接从内存中的冻结快照裁切，不创建临时截图文件。卡片管理及鼠标穿透可从菜单栏恢复。
 - 普通 F3 不主动触发截图；当前输入监控为只读，不能拦截由系统或第三方映射触发的 Mission Control。若快捷键冲突，可关闭 Fn + F3 并使用菜单。
 
