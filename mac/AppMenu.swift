@@ -105,6 +105,8 @@ extension AppDelegate {
             note("截图：" + organizer.screenshotStatus),
             toggle("iPad 互通相机重命名（60 秒）", organizer.cameraEnabled) { _ in organizer.toggleCamera() },
             note("互通相机：" + organizer.cameraStatus),
+            toggle("iPad 速绘重命名（60 秒）", organizer.sketchEnabled) { _ in organizer.toggleSketch() },
+            note("速绘：" + organizer.sketchStatus),
             note(organizer.migrationStatus),
             item("立即整理（跳过延迟）…") { _ in organizer.organizeNow() },
             note("上次手动整理：" + organizer.manualStatus),
