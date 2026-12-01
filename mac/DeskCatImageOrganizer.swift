@@ -21,6 +21,7 @@ final class DeskCatImageOrganizer {
 
     private(set) var screenshotStatus = "尚未启用"
     private(set) var cameraStatus = "尚未启用"
+    private(set) var sketchStatus = "尚未启用"
     private(set) var migrationStatus = "旧程序尚未迁移"
     private(set) var manualStatus = "尚未执行立即整理"
     private var manualRunning = false
@@ -34,7 +35,8 @@ final class DeskCatImageOrganizer {
     }
     private static let rules = [
         Rule(id: "screenshots", folder: "Screenshots", prefix: "截屏", delay: 3600, interval: 30),
-        Rule(id: "camera", folder: "iPad互通相机", prefix: "iPad互通相机", delay: 60, interval: 5)
+        Rule(id: "camera", folder: "iPad互通相机", prefix: "iPad互通相机", delay: 60, interval: 5),
+        Rule(id: "sketch", folder: "iPad速绘", prefix: "iPad速绘", delay: 60, interval: 5)
     ]
     private static let extensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "gif", "webp", "bmp", "avif"]
     private struct State: Codable, Equatable {
@@ -46,11 +48,22 @@ final class DeskCatImageOrganizer {
     private var support: URL { home.appendingPathComponent("Library/Application Support/DeskCat/ImageOrganizer", isDirectory: true) }
     private var marker: URL { support.appendingPathComponent("legacy-migrated") }
     private func folder(_ r: Rule) -> URL { root.appendingPathComponent(r.folder, isDirectory: true) }
-    private func enabled(_ r: Rule) -> Bool { DeskCatFeatures.enabled(r.id == "screenshots" ? .screenshotOrganizer : .cameraOrganizer) && defaults.bool(forKey: "imageOrganizer." + r.id) }
+    private func enabled(_ r: Rule) -> Bool {
+        let feature: DeskCatFeature
+        switch r.id {
+        case "screenshots": feature = .screenshotOrganizer
+        case "camera": feature = .cameraOrganizer
+        case "sketch": feature = .sketchOrganizer
+        default: return false
+        }
+        return DeskCatFeatures.enabled(feature) && defaults.bool(forKey: "imageOrganizer." + r.id)
+    }
     var screenshotsEnabled: Bool { enabled(Self.rules[0]) }
     var cameraEnabled: Bool { enabled(Self.rules[1]) }
+    var sketchEnabled: Bool { enabled(Self.rules[2]) }
     func toggleScreenshots() { toggle(Self.rules[0]) }
     func toggleCamera() { toggle(Self.rules[1]) }
+    func toggleSketch() { toggle(Self.rules[2]) }
 
     private func toggle(_ rule: Rule) {
         if enabled(rule) {
@@ -60,7 +73,7 @@ final class DeskCatImageOrganizer {
         }
         let alert = NSAlert()
         alert.messageText = "启用 iCloud 图片整理"
-        alert.informativeText = "DeskCat 将整理 \(rule.folder) 顶层图片，保留文件内容和扩展名。首次启用会检查两个 iCloud 目录的权限，通过读写测试后停用旧 Python 服务，并保留其备份。尚未整理的图片也会进入延迟队列；到达处理时间后，仅对尚未下载的待整理图片请求 iCloud 下载。"
+        alert.informativeText = "DeskCat 将整理 \(rule.folder) 顶层图片，保留文件内容和扩展名。首次迁移会检查旧服务对应的两个 iCloud 目录权限，通过读写测试后停用旧 Python 服务，并保留其备份。尚未整理的图片也会进入延迟队列；到达处理时间后，仅对尚未下载的待整理图片请求 iCloud 下载。"
         alert.addButton(withTitle: "启用")
         alert.addButton(withTitle: "取消")
         guard alert.runModal() == .alertFirstButtonReturn else { return }
@@ -94,7 +107,7 @@ final class DeskCatImageOrganizer {
     func organizeNow() {
         guard DeskCatFeatures.enabled(.imageOrganizeNow) else { return }
         guard !manualRunning else { return }
-        guard screenshotsEnabled || cameraEnabled else {
+        guard Self.rules.contains(where: { enabled($0) }) else {
             manualStatus = "请先启用至少一个整理目录"
             return
         }
@@ -141,7 +154,8 @@ final class DeskCatImageOrganizer {
     private func publish(_ r: Rule, _ status: String) {
         DispatchQueue.main.async {
             if r.id == "screenshots" { self.screenshotStatus = status }
-            else { self.cameraStatus = status }
+            else if r.id == "camera" { self.cameraStatus = status }
+            else if r.id == "sketch" { self.sketchStatus = status }
         }
     }
     private func migration(_ status: String) {
@@ -232,7 +246,7 @@ final class DeskCatImageOrganizer {
 
     @discardableResult
     private func scan(force: Bool, bypassDelay: Bool = false) -> String {
-        guard screenshotsEnabled || cameraEnabled else {
+        guard Self.rules.contains(where: { enabled($0) }) else {
             stopEvents()
             Self.rules.forEach { publish($0, "已关闭") }
             return "没有已启用的目录"
@@ -382,7 +396,7 @@ final class DeskCatImageOrganizer {
     private func migrate() throws {
         // No legacy removal until both actual directories pass a non-destructive write/rename test.
         guard Self.selfCheck() else { throw POSIXError(.EIO) }
-        for r in Self.rules { try probe(folder(r)) }
+        for r in Self.rules where r.id != "sketch" { try probe(folder(r)) }
         let backup = support.appendingPathComponent("LegacyBackup", isDirectory: true)
         try fm.createDirectory(at: backup, withIntermediateDirectories: true)
         for (name, suffix) in [("ScreenshotRenamer", "screenshotrenamer"), ("iPadCameraRenamer", "ipadcamerarenamer")] {
@@ -422,8 +436,11 @@ final class DeskCatImageOrganizer {
             try fm.removeItem(at: b)
             try exclusiveRename(a, b)
             guard try Data(contentsOf: b) == Data([1,2,3]) else { return false }
-            let filename = name(prefix: rules[0].prefix, date: Date(), ext: "png")
-            return alreadyNamed(URL(fileURLWithPath: filename), rules[0])
+            let now = Date()
+            return rules.allSatisfy { rule in
+                let filename = name(prefix: rule.prefix, date: now, ext: "png")
+                return filename.hasPrefix(rule.prefix) && alreadyNamed(URL(fileURLWithPath: filename), rule)
+            }
         } catch { return false }
     }
 }
