@@ -72,6 +72,7 @@ The Swift enum `DeskCatFeature` defines 70 persistent policy switches. Existing 
 - `ocrEditing` (requires `ocr`)
 - `screenshotOrganizer`
 - `cameraOrganizer`
+- `sketchOrganizer` — iPad 速绘，按创建时间重命名，延迟 60 秒
 - `cloudImageDownloads`
 - `imageOrganizeNow`
 - `backup`
