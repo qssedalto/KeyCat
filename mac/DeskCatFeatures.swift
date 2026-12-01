@@ -64,6 +64,7 @@ enum DeskCatFeature: String, CaseIterable {
     case ocrEditing
     case screenshotOrganizer
     case cameraOrganizer
+    case sketchOrganizer
     case cloudImageDownloads
     case imageOrganizeNow
     case backup
@@ -227,7 +228,7 @@ extension AppDelegate {
             screenshots.refreshClickThroughPolicy()
         case .ocr, .ocrEditing:
             screenshots.refreshOCRPolicy()
-        case .screenshotOrganizer, .cameraOrganizer, .cloudImageDownloads, .imageOrganizeNow:
+        case .screenshotOrganizer, .cameraOrganizer, .sketchOrganizer, .cloudImageDownloads, .imageOrganizeNow:
             DeskCatImageOrganizer.shared.scanNow()
         case .backup, .autoBackup, .clipboardHistory, .clipboardMirror:
             archiveController.refreshOptionalPolicy()
@@ -265,6 +266,8 @@ extension AppDelegate {
                 note = defaults.bool(forKey: "imageOrganizer.screenshots") ? nil : "需在菜单栏「iCloud 图片整理」中启用并授权"
             case .cameraOrganizer:
                 note = defaults.bool(forKey: "imageOrganizer.camera") ? nil : "需在菜单栏「iCloud 图片整理」中启用并授权"
+            case .sketchOrganizer:
+                note = defaults.bool(forKey: "imageOrganizer.sketch") ? nil : "需在菜单栏「iCloud 图片整理」中启用并授权"
             case .musicAudio:
                 note = musicAudioEnabled ? nil : "需在菜单栏启用实时系统音频节拍检测"
             case .musicPose, .musicPlayback:
