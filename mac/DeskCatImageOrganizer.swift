@@ -35,8 +35,8 @@ final class DeskCatImageOrganizer {
     }
     private static let rules = [
         Rule(id: "screenshots", folder: "Screenshots", prefix: "截屏", delay: 3600, interval: 30),
-        Rule(id: "camera", folder: "iPad互通相机", prefix: "iPad互通相机", delay: 60, interval: 5),
-        Rule(id: "sketch", folder: "iPad速绘", prefix: "iPad速绘", delay: 60, interval: 5)
+        Rule(id: "camera", folder: "连续互通/iPad/互通相机", prefix: "iPad互通相机", delay: 60, interval: 5),
+        Rule(id: "sketch", folder: "连续互通/iPad/速绘", prefix: "iPad速绘", delay: 60, interval: 5)
     ]
     private static let extensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff", "gif", "webp", "bmp", "avif"]
     private struct State: Codable, Equatable {
