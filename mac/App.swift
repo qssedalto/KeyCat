@@ -723,7 +723,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Saves a picture the page made into ~/Pictures/DeskCat and shows it in Finder.
+    /// Saves GIFs to the iCloud DeskCat folder when enabled, otherwise to ~/Pictures/DeskCat, and reveals the file in Finder.
     func saveToPictures(name: String, base64: String) {
         let safe = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
         guard ["gif", "png"].contains((safe as NSString).pathExtension.lowercased()), !safe.hasPrefix("."),
@@ -731,7 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dir: URL
         if (safe as NSString).pathExtension.lowercased() == "gif", DeskCatFeatures.enabled(.gifCloudOutput) {
             dir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/DeskCat", isDirectory: true)
+                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Applications/DeskCat", isDirectory: true)
         } else {
             dir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("DeskCat", isDirectory: true)
