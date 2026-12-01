@@ -731,7 +731,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let dir: URL
         if (safe as NSString).pathExtension.lowercased() == "gif", DeskCatFeatures.enabled(.gifCloudOutput) {
             dir = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Applications/DeskCat", isDirectory: true)
+                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Pictures/Applications/DeskCat/GIF", isDirectory: true)
         } else {
             dir = FileManager.default.urls(for: .picturesDirectory, in: .userDomainMask)[0]
                 .appendingPathComponent("DeskCat", isDirectory: true)
