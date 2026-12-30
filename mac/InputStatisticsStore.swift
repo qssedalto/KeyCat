@@ -552,6 +552,9 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                     } else { key = [row["category"] as? String ?? ""] }
                     if var previous = combined[key] {
                         previous["count"] = (previous["count"] as? Int64 ?? 0) + (row["count"] as? Int64 ?? 0)
+                        if let records = row["records"] as? Int64 {
+                            previous["records"] = (previous["records"] as? Int64 ?? 0) + records
+                        }
                         if let latest = row["last_ms"] as? Int64 {
                             previous["last_ms"] = max(previous["last_ms"] as? Int64 ?? latest, latest)
                         }
@@ -819,7 +822,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                     WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' GROUP BY category
                     """, bounds: interval)
                 result["details"] = self.rangeRows("""
-                    SELECT category,name,source,SUM(count) AS count,MAX(time_ms) AS last_ms
+                    SELECT category,name,source,SUM(count) AS count,COUNT(*) AS records,MAX(time_ms) AS last_ms
                     FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'
                     GROUP BY category,name,source ORDER BY count DESC,category,name
                     """, bounds: interval)
