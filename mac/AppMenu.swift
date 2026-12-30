@@ -59,6 +59,19 @@ extension AppDelegate {
     func buildMenu(_ menu: NSMenu) {
         menu.addItem(toggle(pomodoro ? "结束番茄钟" : "开始番茄钟", pomodoro) { $0.pomodoro.toggle() })
         menu.addItem(item("今日小结…") { $0.stats.show() })
+        menu.addItem(item("统计归档浏览器…") { _ in
+            let workspace = NSWorkspace.shared
+            let installed = workspace.urlForApplication(withBundleIdentifier: "com.local.keycatstats")
+            let fallback = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Applications/KeyCat Stats.app", isDirectory: true)
+            let url = installed ?? fallback
+            if FileManager.default.fileExists(atPath: url.path), workspace.open(url) { return }
+            let alert = NSAlert()
+            alert.messageText = "未找到 KeyCat Stats"
+            alert.informativeText = "请先按 STATS 仓库的安装步骤安装统计归档浏览器。现有备份与采集设置不受影响。"
+            alert.addButton(withTitle: "好")
+            alert.runModal()
+        })
         menu.addItem(group("音乐与律动", [
             submenu("听歌模式", [("自动检测播放器", "auto"), ("手动开启（检测系统音频）", "on"), ("关闭", "off")],
                     selected: musicMode) { $0.musicMode = $1 },
