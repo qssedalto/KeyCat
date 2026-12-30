@@ -148,6 +148,12 @@ final class DeskCatInputCollector {
     ]
 
 
+    // Numeric keypad keys are kept as daily frequencies, never as a timed
+    // sequence of digits or operators. Enter/Clear remain functional keys.
+    private let keypadCharacterCodes: Set<Int> = [
+        65, 67, 69, 75, 78, 81, 82, 83, 84, 85, 86, 87, 88, 89, 91, 92, 95
+    ]
+
     private let characterKeyCodes: Set<Int> = [
         // Letters A-Z
         0, 11, 8, 2, 14, 3, 5, 4, 34,
@@ -247,13 +253,18 @@ final class DeskCatInputCollector {
 
         let chinese = DeskCatCharacterMode.isChinese()
 
-        guard let character = physicalCharacter(
-            code: code,
-            shift: shift,
-            caps: caps,
-            chinese: chinese
-        )
-        else { return }
+        let character: (category: String, name: String)
+        if keypadCharacterCodes.contains(code), let name = shortcutKeyNames[code] {
+            character = ("char_daily_keypad", name)
+        } else {
+            guard let value = physicalCharacter(
+                code: code,
+                shift: shift,
+                caps: caps,
+                chinese: chinese
+            ) else { return }
+            character = value
+        }
 
         let date = Date(
             timeIntervalSince1970: Double(timeMS) / 1000
@@ -372,7 +383,7 @@ final class DeskCatInputCollector {
             } else if isShortcut {
                 label = "Shortcut base key"
 
-            } else if characterKeyCodes.contains(code) {
+            } else if characterKeyCodes.contains(code) || keypadCharacterCodes.contains(code) {
                 label = "Character key (anonymous)"
 
             } else {
