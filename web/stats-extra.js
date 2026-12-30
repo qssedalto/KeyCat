@@ -510,7 +510,8 @@ function showCharacterFrequency(parent, detailed = true) {
     ['char_daily_lower', '小写字母', '#7a9bca'],
     ['char_daily_upper', '大写字母', '#9c83c1'],
     ['char_daily_digit', '数字', '#69a38b'],
-    ['char_daily_symbol', '标点与符号', '#d39a59']
+    ['char_daily_symbol', '标点与符号', '#d39a59'],
+    ['char_daily_keypad', '数字小键盘', '#788f9e']
   ];
 
   const total = records.reduce(
