@@ -47,7 +47,12 @@ final class DeskCatInputCollector {
         123: "Left",
         124: "Right",
         125: "Down",
-        126: "Up"
+        126: "Up",
+        114: "Help",
+        71: "Keypad Clear",
+        102: "Eisu", 104: "Kana",
+        105: "F13", 107: "F14", 113: "F15", 106: "F16",
+        64: "F17", 79: "F18", 80: "F19", 90: "F20"
     ]
 
     private let specialCodes: Set<Int> = [
@@ -302,6 +307,7 @@ final class DeskCatInputCollector {
         event: CGEvent,
         fnHeld: Bool
     ) {
+        guard !IsSecureEventInputEnabled() else { return }
         let observed = Date().timeIntervalSince1970
 
         let elapsed =
@@ -346,7 +352,7 @@ final class DeskCatInputCollector {
         if repeated {
             record(
                 "key_repeat",
-                functionalKeys[code] ??
+                functionalKeys[code] ?? (specialCodes.contains(code) ? shortcutKeyNames[code] : nil) ??
                     "Character repeat",
                 "quartz",
                 timeMS: timeMS
@@ -417,6 +423,7 @@ final class DeskCatInputCollector {
     }
 
     func modifier(_ code: Int) {
+        guard !IsSecureEventInputEnabled() else { return }
         let names: [Int: String] = [
             54: "Right Command",
             55: "Left Command",
@@ -435,6 +442,7 @@ final class DeskCatInputCollector {
     }
 
     func special(_ name: String) {
+        guard !IsSecureEventInputEnabled() else { return }
         let allowed = Set(
             (1...12).map { "F\($0)" }
             + ["CapsLock", "ScreenLock"]
