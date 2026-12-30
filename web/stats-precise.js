@@ -173,7 +173,72 @@ function showRecentEvents(parent){
   node.append(scroll);parent.append(node);
 }
 const originalDetails=showDetails;
-showDetails=function(parent){originalDetails(parent);showRecentEvents(parent);};
+// Show every stored category, including categories added by future collectors.
+const archiveLabels = {
+  pointer_distance_mpt:'系统指针位移',scroll_distance_mpt:'连续滚动距离',
+  scroll_distance_mline:'离散滚动行数',physical_distance_um:'校准物理距离',
+  physical_distance_estimated_um:'估算物理距离',raw_distance_mcount:'原始 HID 距离',
+  char_daily_lower:'小写字符（日聚合）',char_daily_upper:'大写字符（日聚合）',
+  char_daily_digit:'数字（日聚合）',char_daily_symbol:'符号（日聚合）'
+};
+const categoryTitle = c => categoryLabels[c] || archiveLabels[c] || c;
+function archiveValue(category, count) {
+  const n = Number(count);
+  const fmt = x => x.toLocaleString('zh-CN',{maximumFractionDigits:3});
+  if (category.endsWith('_um')) return fmt(n/1000)+' mm';
+  if (category.endsWith('_mpt')) return fmt(n/1000)+' pt';
+  if (category.endsWith('_mline')) return fmt(n/1000)+' 行';
+  if (category.endsWith('_mcount')) return fmt(n/1000)+' HID counts';
+  return fmt(n)+' 次';
+}
+let selectedArchiveCategory='', archiveFilter='';
+function showCompleteRankings(parent) {
+  const rows = inputData.details || [];
+  const grouped = new Map();
+  for (const row of rows) {
+    if (!grouped.has(row.category)) grouped.set(row.category, []);
+    grouped.get(row.category).push(row);
+  }
+  const panel=card('完整分类排行 · 按名称与来源');
+  const tools=el('div',undefined,'trend-controls');
+  const selector=el('select'), search=el('input',undefined,'archive-search');
+  search.type='search'; search.placeholder='搜索按键、名称、来源'; search.value=archiveFilter;
+  selector.append(new Option('全部分类',''));
+  for(const c of [...grouped.keys()].sort()) selector.append(new Option(categoryTitle(c),c));
+  selector.value=grouped.has(selectedArchiveCategory)?selectedArchiveCategory:'';
+  tools.append(selector,search);panel.append(tools);
+  const results=el('div');panel.append(results);
+  const render=()=>{
+    results.replaceChildren();
+    const q=search.value.trim().toLowerCase();
+    for (const [category, entries] of grouped) {
+      if(selector.value && category!==selector.value) continue;
+      const matched=entries.filter(row=>[row.name,row.source,displayInputName(row),category,categoryTitle(category)].some(x=>String(x).toLowerCase().includes(q)));
+      if(!matched.length) continue;
+      const section=el('details'); section.open=!!selector.value||!!q;
+      const total=entries.reduce((n,row)=>n+Number(row.count),0);
+      section.append(el('summary',categoryTitle(category)+' · '+archiveValue(category,total)+' · '+entries.length+' 项'));
+      const sorted=matched.slice().sort((a,b)=>Number(b.count)-Number(a.count)||String(a.name).localeCompare(String(b.name)));
+      for(const row of sorted){
+        const line=el('div',undefined,'db-row'), name=el('div',displayInputName(row));
+        const meta=[row.name,row.source,row.records===undefined?'':row.records+' 条数据库记录',row.last_ms?formatExactTime(row.last_ms):''].filter(Boolean).join(' · ');
+        name.append(el('div',meta,'detail-meta'));
+        line.append(name,el('span',archiveValue(category,row.count)));section.append(line);
+      }
+      results.append(section);
+    }
+    if(!results.children.length)results.append(el('p','没有匹配记录；未观测到的按键不会补造历史数据。','hint'));
+  };
+  selector.onchange=()=>{selectedArchiveCategory=selector.value;render();};
+  search.oninput=()=>{archiveFilter=search.value;render();};
+  render();parent.append(panel);
+}
+showDetails=function(parent){
+  showCharacterFrequency(parent,true);
+  showPointerDistances(parent);
+  showCompleteRankings(parent);
+  showRecentEvents(parent);
+};
 const originalDB=showDatabase;
 showDatabase=function(parent){originalDB(parent);for(const row of parent.querySelectorAll('.db-row')){const label=row.firstElementChild?.textContent;if(label==='存储粒度')row.lastElementChild.textContent='毫秒（旧记录为分钟）';if(label==='数据库结构版本')row.lastElementChild.textContent='3';if(label==='统计开始时间'&&inputData.started_ms)row.lastElementChild.textContent=formatExactTime(inputData.started_ms);}};
 const originalRender=renderInputStats;
