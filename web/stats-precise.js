@@ -1,6 +1,8 @@
 'use strict';
 // Numeric epoch time drives the chart. Formatting is presentation only.
 let preciseResolution = 'auto';
+let recentDevice = 'all';
+const recentDeviceLabels = {all:'全部事件',keyboard:'键盘与修饰键',shortcut:'组合快捷键',mouse:'鼠标',trackpad:'妙控板',controller:'游戏手柄',other:'其他操作'};
 let visibleSeries = new Set(['keyboard','mouse','trackpad','clipboard','shortcut','repeat','cat','controller']);
 let focusedDomain = true;
 const resolutionLabels = {auto:'自动',ms:'毫秒',second:'秒',minute:'分钟',hour:'小时',day:'天',week:'周',month:'月'};
@@ -36,7 +38,7 @@ queryRange=function(){
     if(!Number.isFinite(start)||!Number.isFinite(end)||start>end){$stats('statisticsNotice').textContent='请选择有效的起止时间。';return null;}
     base=`customms|${start}|${end}`;
   }
-  return `${base}~${preciseResolution}`;
+  return `${base}~${preciseResolution}~${recentDevice}`;
 };
 // Keep the old export method compatible with numeric UTC buckets.
 function axisLabel(ms,res,full=false){
@@ -165,11 +167,17 @@ showTrend=function(parent){
 };
 function showRecentEvents(parent){
   const node=card('最近事件明细');
-  node.append(el('p','','trend-note'));
+  const deviceFilter=el('select');
+  for(const [id,label] of Object.entries(recentDeviceLabels)) deviceFilter.append(new Option(label,id));
+  deviceFilter.value=recentDevice;
+  deviceFilter.onchange=()=>{recentDevice=deviceFilter.value;requestStats();};
+  const controls=el('div',undefined,'trend-controls');
+  controls.append(el('span','按设备筛选原始事件','hint'),deviceFilter);
+  node.append(controls,el('p','排行和趋势仍统计所选日期范围的全部设备。','trend-note'));
   const scroll=el('div',undefined,'event-scroll');const header=el('div',undefined,'event-row header');for(const h of ['时间（本地）','分类','事件','次数'])header.append(el('span',h));scroll.append(header);
   for(const row of inputData.recent||[]){const item=el('div',undefined,'event-row');const tm=el('span',formatExactTime(row.time_ms,row.precision_ms));const label=el('span',displayInputName(row),'event-label');label.title=`${row.source} · 精度 ${row.precision_ms} ms`;item.append(tm,el('span',categoryLabels[row.category]||row.category),label,el('span',Number(row.count).toLocaleString()));scroll.append(item);}
   if(!(inputData.recent||[]).length)scroll.append(el('p','没有记录','hint'));
-  if(inputData.recent_truncated)scroll.append(el('p','仅展示最新 1,000 条事件；完整原始记录仍保留，可缩短日期范围或导出 CSV。','hint'));
+  if(inputData.recent_truncated)scroll.append(el('p','仅展示当前设备分类最新 1,000 条事件；可缩短日期范围或导出 CSV。','hint'));
   node.append(scroll);parent.append(node);
 }
 const originalDetails=showDetails;
