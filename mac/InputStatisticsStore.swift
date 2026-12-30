@@ -702,13 +702,26 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
             self.rangeReadFailed = false
             let parts = range.split(separator: "~", omittingEmptySubsequences: false)
             let base = String(parts.first ?? "today")
-            let requested = parts.count == 2 ? String(parts[1]) : "auto"
+            let requested = parts.count >= 2 ? String(parts[1]) : "auto"
+            // Only fixed, developer-defined predicates are interpolated into SQL.
+            // Device selection affects the raw preview, not the range aggregates.
+            let previewGroup = parts.count == 3 ? String(parts[2]) : "all"
+            let previewPredicates: [String: String] = [
+                "all": "",
+                "keyboard": " AND category IN ('keyboard','modifier','key_repeat')",
+                "shortcut": " AND category = 'shortcut'",
+                "mouse": " AND category IN ('mouse_click','mouse_scroll')",
+                "trackpad": " AND category IN ('trackpad_click','trackpad_contact','trackpad_gesture')",
+                "controller": " AND category = 'controller_button'",
+                "other": " AND category NOT IN ('keyboard','modifier','key_repeat','shortcut','mouse_click','mouse_scroll','trackpad_click','trackpad_contact','trackpad_gesture','controller_button')"
+            ]
+            let previewPredicate = previewPredicates[previewGroup] ?? ""
             let valid = ["auto", "ms", "second", "minute", "hour", "day", "week", "month"]
             var result: [String: Any] = [
                 "range": range, "status": self.db == nil ? "unavailable" : written ? "ready" : "pending",
                 "summary": [], "details": [], "trend": [], "recent": [], "pending": self.pendingEvents
             ]
-            if let bounds = self.preciseBounds(base), self.db != nil, !self.needsDrain, valid.contains(requested), bounds.1 > bounds.0 {
+            if let bounds = self.preciseBounds(base), self.db != nil, !self.needsDrain, valid.contains(requested), parts.count <= 3, previewPredicates[previewGroup] != nil, bounds.1 > bounds.0 {
                 let interval = bounds
                 let extent = self.rangeRows("SELECT MIN(time_ms) AS first_ms, MAX(time_ms) AS last_ms FROM statistics_records WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*'", bounds: interval).first ?? [:]
                 let first = extent["first_ms"] as? Int64
@@ -831,7 +844,7 @@ final class DeskCatStatisticsStore: @unchecked Sendable {
                     """, bounds: interval).first?["n"] ?? 0
                 result["recent"] = self.rangeRows("""
                     SELECT time_ms,category,name,source,count,precision_ms FROM statistics_records
-                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline') ORDER BY time_ms DESC,category,name LIMIT \(Self.previewLimit + 1)
+                    WHERE time_ms >= ? AND time_ms < ? AND category NOT GLOB 'app_*' AND category NOT GLOB 'char_daily_*' AND category NOT GLOB 'physical_distance_*' AND category NOT GLOB 'raw_distance_*' AND category NOT IN ('pointer_distance_mpt','scroll_distance_mpt','scroll_distance_mline')\(previewPredicate) ORDER BY time_ms DESC,category,name LIMIT \(Self.previewLimit + 1)
                     """, bounds: interval)
                 let expr: String
                 switch resolution {
